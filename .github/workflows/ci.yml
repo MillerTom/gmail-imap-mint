@@ -170,7 +170,7 @@ jobs:
           for file in dist/*; do
             gh attestation verify "$file" --bundle "$PROVENANCE" "${policy[@]}"
           done
-          gh attestation verify dist/*.tgz --bundle "$SBOM" --predicate-type https://spdx.dev/Document "${policy[@]}"
+          gh attestation verify dist/*.tgz --bundle "$SBOM" --predicate-type https://spdx.dev/Document/v2.3 "${policy[@]}"
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'

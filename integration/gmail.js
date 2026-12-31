@@ -32,7 +32,7 @@ for (const [index, { email }] of accounts.entries()) {
   test(`Account ${index + 1} has a private token file and IMAP authorization`, () => {
     const record = loadToken(email);
     assert.ok(record.email === email && record.clientId && record.refreshToken);
-    assert.ok(record.scope.split(/\s+/).includes('https://mail.google.com/'));
+    assert.ok(record.scope.split(' ').some((value) => value === 'https://mail.google.com/'));
     if (process.platform !== 'win32') {
       assert.equal(fs.statSync(getAccountsDir()).mode & 0o777, 0o700);
       assert.equal(fs.statSync(tokenFilePath(email)).mode & 0o777, 0o600);
