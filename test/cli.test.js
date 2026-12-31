@@ -87,3 +87,14 @@ test('unknown commands, typos, duplicates and missing values fail on stderr', (t
     assert.doesNotMatch(result.stderr, /private-value/);
   }
 });
+
+test('a missing send option value cannot consume --dry-run and attempt delivery', (t) => {
+  const run = cli(t);
+  const send = ['send', '--account', email, '--to', 'bob@example.com', '--subject', 'Preview'];
+  for (const flag of ['--body', '--body-file', '--reply-to']) {
+    const result = run([...send, flag, '--dry-run']);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Invalid option or missing value/);
+  }
+});

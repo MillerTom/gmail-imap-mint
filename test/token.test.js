@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { tempHome, email, storeAccount, response } from '../test-support/helpers.js';
+import { tempHome, email, storeAccount } from '../test-support/helpers.js';
 import path from 'node:path';
 import { saveToken, loadToken, getAccessToken, tokenFilePath, inboxAccount, listTokens } from '../src/token.js';
 
@@ -24,31 +24,50 @@ test('path traversal and invalid emails rejected', (t) => {
   assert.throws(() => tokenFilePath('alice@example.com/../x'), /Invalid account email/);
 });
 
-test('getAccessToken reuses valid token and refreshes expired one preserving refresh token', async (t) => {
+test('valid credentials stay local and expired credentials refresh through Google', async (t) => {
   tempHome(t);
-  saveToken({ email: 'alice@example.com', clientId: 'cid', accessToken: 'valid-tok', refreshToken: 'ref-orig', expiryDate: Date.now() + 600000 });
-  let calls = 0;
-  const mockFetch = async () => {
-    calls++;
-    return { ok: true, json: async () => ({ access_token: 'fresh-tok', expires_in: 3600 }) };
-  };
-  assert.equal(await getAccessToken('alice@example.com', { fetchImpl: mockFetch }), 'valid-tok');
-  assert.equal(calls, 0);
+  storeAccount();
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ access_token: 'fresh-tok', expires_in: 3600 }));
+  assert.equal(await getAccessToken(email), 'test-access');
+  assert.equal(request.mock.callCount(), 0);
 
-  const rec = loadToken('alice@example.com');
-  saveToken({ ...rec, expiryDate: Date.now() - 5000 });
-  assert.equal(await getAccessToken('alice@example.com', { fetchImpl: mockFetch }), 'fresh-tok');
-  assert.equal(calls, 1);
-  assert.equal(loadToken('alice@example.com').refreshToken, 'ref-orig');
+  storeAccount({ expiryDate: 1 });
+  assert.equal(await getAccessToken(email), 'fresh-tok');
+  assert.equal(request.mock.callCount(), 1);
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(url.href, 'https://oauth2.googleapis.com/token');
+  assert.equal(options.redirect, 'error');
+  assert.deepEqual(Object.fromEntries(options.body), {
+    refresh_token: 'test-refresh', client_id: 'client', grant_type: 'refresh_token',
+  });
+  const record = loadToken(email);
+  assert.equal(record.refreshToken, 'test-refresh');
+  assert.ok(record.expiryDate > Date.now());
+  assert.equal(record.scope, 'https://mail.google.com/ openid email');
+  assert.equal(await getAccessToken(email), 'fresh-tok');
+  assert.equal(request.mock.callCount(), 1);
 });
 
-test('invalid_grant gives clear re-login message without secrets', async (t) => {
+test('missing, invalid and near-expiry timestamps force a refresh', async (t) => {
   tempHome(t);
-  saveToken({ email: 'alice@example.com', clientId: 'cid', accessToken: 'old', refreshToken: 'secret-ref', expiryDate: 1 });
-  const mockFetch = async () => ({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) });
-  await assert.rejects(() => getAccessToken('alice@example.com', { fetchImpl: mockFetch }), (err) => {
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ access_token: 'fresh', expires_in: 3600 }));
+  for (const expiryDate of [undefined, 0, 'invalid', Date.now() + 30000]) {
+    storeAccount({ expiryDate });
+    assert.equal(await getAccessToken(email), 'fresh');
+  }
+  assert.equal(request.mock.callCount(), 4);
+});
+
+test('invalid_grant gives a clear re-login message without secrets', async (t) => {
+  tempHome(t);
+  storeAccount({ expiryDate: 1 });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: 'invalid_grant', error_description: 'private' }, { status: 400 }));
+  await assert.rejects(getAccessToken(email), (err) => {
     assert.match(err.message, /run login again for this account/);
-    assert.doesNotMatch(err.message, /secret-ref/);
+    assert.doesNotMatch(err.message, /private|test-refresh/);
     return true;
   });
 });
@@ -94,16 +113,24 @@ test('bad refresh results leave the previous file unchanged and expose no raw re
   tempHome(t);
   const file = storeAccount({ expiryDate: 1 });
   const before = fs.readFileSync(file);
-  for (const fetchImpl of [
-    async () => response({ error: 'private-error' }, 500),
-    async () => response({ error: 'private-error' }, 400),
-    async () => new Response('<html>private-error</html>'),
-    async () => response({}),
-    async () => response({ access_token: 'private-error', expires_in: -1 }),
-    async () => { throw new Error('private-error'); },
+  const request = t.mock.method(globalThis, 'fetch');
+  for (const reply of [
+    Response.json({ error: 'private-error' }, { status: 500 }),
+    Response.json({ error: 'private-error' }, { status: 400 }),
+    new Response('<html>private-error</html>'),
+    Response.json({}),
+    Response.json({ access_token: 'private-error', expires_in: -1 }),
+    Response.json({ access_token: 'private-error', expires_in: 0 }),
+    Response.json({ access_token: 'private-error', expires_in: 3600, refresh_token: {} }),
+    Response.json({ access_token: 'private-error', expires_in: 3600, scope: 'openid' }),
+    new Error('private-error'),
   ]) {
-    await assert.rejects(getAccessToken(email, { fetchImpl }), (err) => {
-      assert.doesNotMatch(err.message, /private-error/);
+    request.mock.mockImplementation(async () => {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    await assert.rejects(getAccessToken(email), (err) => {
+      assert.doesNotMatch(err.message, /private-error|test-refresh/);
       return true;
     });
     assert.deepEqual(fs.readFileSync(file), before);
@@ -115,15 +142,9 @@ test('a rotated refresh token is persisted and missing credentials request a fre
   storeAccount({ expiryDate: 1, refreshToken: null });
   await assert.rejects(getAccessToken(email), /login/i);
   storeAccount({ expiryDate: 1, clientSecret: 'test-secret' });
-  const access = await getAccessToken(email, {
-    fetchImpl: async (_url, options) => {
-      const form = new URLSearchParams(options.body);
-      assert.equal(form.get('refresh_token'), 'test-refresh');
-      assert.equal(form.get('client_secret'), 'test-secret');
-      assert.equal(options.redirect, 'error');
-      return response({ access_token: 'next', refresh_token: 'rotated' });
-    },
-  });
-  assert.equal(access, 'next');
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ access_token: 'next', refresh_token: 'rotated', expires_in: 3600 }));
+  assert.equal(await getAccessToken(email), 'next');
+  assert.equal(request.mock.calls[0].arguments[1].body.get('client_secret'), 'test-secret');
   assert.equal(loadToken(email).refreshToken, 'rotated');
 });

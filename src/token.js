@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const DEFAULT_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+export const MAIL_SCOPE = 'https://mail.google.com/';
 const EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]+$/;
 
 export function validateEmail(email) {
@@ -94,53 +94,64 @@ export function inboxAccount(account) {
   return accounts[0].email;
 }
 
-export async function getAccessToken(email, options = {}) {
-  const fetchImpl = options.fetchImpl || globalThis.fetch;
-  const tokenUrl = options.tokenUrl || process.env.GMAIL_IMAP_MINT_TOKEN_URL || DEFAULT_TOKEN_URL;
-  const record = loadToken(email);
-  if (record.accessToken && record.expiryDate - 60000 > Date.now()) {
-    return record.accessToken;
+export async function googleClient({ clientId, clientSecret }, signal) {
+  // Listing accounts and previewing a send need no OAuth client.
+  const { OAuth2Client } = await import('google-auth-library');
+  return new OAuth2Client({
+    clientId, clientSecret,
+    eagerRefreshThresholdMillis: 60000,
+    transporterOptions: {
+      fetchImplementation: globalThis.fetch,
+      redirect: 'error', timeout: 30000, signal,
+      retryConfig: { retry: 0 },
+    },
+  });
+}
+
+export function tokenFields(tokens, previous = {}) {
+  const {
+    access_token: accessToken, expiry_date: expiryDate,
+    refresh_token: refreshToken = previous.refreshToken, scope = previous.scope,
+  } = tokens ?? {};
+  if (typeof accessToken !== 'string' || !accessToken || !Number.isFinite(expiryDate) || expiryDate <= Date.now()) {
+    throw new Error('Invalid OAuth token response. Stored credentials were left unchanged.');
   }
+  if (typeof refreshToken !== 'string' || !refreshToken) {
+    throw new Error('Missing or invalid refresh token. Revoke prior access or retry login.');
+  }
+  if (typeof scope !== 'string' || !scope.split(/\s+/).includes(MAIL_SCOPE)) {
+    throw new Error('Google did not grant Gmail IMAP access. Run login again and review the requested permissions.');
+  }
+  return { accessToken, expiryDate, refreshToken, scope };
+}
+
+export async function getAccessToken(email) {
+  const record = loadToken(email);
   if (!record.refreshToken || !record.clientId) {
     throw new Error('Missing refresh credentials. Please run login again for this account.');
   }
-  const body = new URLSearchParams({
-    grant_type: 'refresh_token',
+  const client = await googleClient(record);
+  // The SDK treats an absent or zero expiry as non-expiring.
+  const hasExpiry = Number.isFinite(record.expiryDate) && record.expiryDate > 0;
+  client.setCredentials({
+    access_token: hasExpiry && typeof record.accessToken === 'string' ? record.accessToken : undefined,
+    expiry_date: record.expiryDate,
     refresh_token: record.refreshToken,
-    client_id: record.clientId,
   });
-  if (record.clientSecret) body.set('client_secret', record.clientSecret);
-
-  let res;
+  // Copy the emitted grant before the SDK restores the previous refresh token.
+  let grant;
+  client.once('tokens', (tokens) => { grant = { ...tokens }; });
   try {
-    res = await fetchImpl(tokenUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-      signal: AbortSignal.timeout(30000),
-      redirect: 'error',
-    });
+    const { token } = await client.getAccessToken();
+    if (!grant) return token;
   } catch (err) {
-    throw new Error('Network error while refreshing OAuth token.', { cause: err.cause ?? err });
-  }
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    if (data?.error === 'invalid_grant') {
-      throw new Error('OAuth refresh failed (invalid_grant): run login again for this account');
+    if (err.response?.data?.error === 'invalid_grant') {
+      throw new Error('OAuth refresh failed (invalid_grant). Please run login again for this account.');
     }
+    if (!err.response) throw new Error('Unable to refresh OAuth token. Check the connection and retry.');
     throw new Error('OAuth token refresh failed. Check your OAuth client configuration.');
   }
-  const lifetime = Number(data?.expires_in ?? 3600);
-  if (typeof data?.access_token !== 'string' || !data.access_token || !Number.isFinite(lifetime) || lifetime <= 0) {
-    throw new Error('Invalid OAuth token response. Stored credentials were left unchanged.');
-  }
-  const updated = {
-    ...record,
-    accessToken: data.access_token,
-    expiryDate: Date.now() + lifetime * 1000,
-    scope: data.scope || record.scope,
-    refreshToken: data.refresh_token || record.refreshToken,
-  };
-  saveToken(updated);
+  const updated = tokenFields(grant, record);
+  saveToken({ ...record, ...updated });
   return updated.accessToken;
 }

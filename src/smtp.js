@@ -1,7 +1,21 @@
-import nodemailer from 'nodemailer';
 import { getAccessToken, validateEmail } from './token.js';
 
-export async function sendMail({ account, to, subject, text = '', replyTo, dryRun = false }, options = {}) {
+export async function smtpTransport(user) {
+  const accessToken = await getAccessToken(user);
+  const { default: nodemailer } = await import('nodemailer');
+  return nodemailer.createTransport({
+    service: 'Gmail',
+    forceAuth: true,
+    auth: { type: 'OAuth2', user, accessToken },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 30000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+}
+
+export async function sendMail({ account, to, subject, text = '', replyTo, dryRun = false }) {
   const from = validateEmail(account);
   const toList = (Array.isArray(to) ? to : String(to ?? '').split(',')).map((s) => s.trim()).filter(Boolean);
   if (!toList.length) throw new Error('At least one recipient is required');
@@ -10,16 +24,7 @@ export async function sendMail({ account, to, subject, text = '', replyTo, dryRu
   }
   if (dryRun) return { dryRun: true, from, to: toList, subject, bodyChars: text.length };
 
-  const accessToken = await getAccessToken(from, options);
-  const createTransport = options.createTransport || nodemailer.createTransport;
-  const transporter = createTransport({
-    host: options.smtpHost || 'smtp.gmail.com',
-    port: options.smtpPort || 465,
-    secure: true,
-    auth: { type: 'OAuth2', user: from, accessToken },
-    disableFileAccess: true,
-    disableUrlAccess: true,
-  });
+  const transporter = await smtpTransport(from);
   try {
     const info = await transporter.sendMail({
       from,

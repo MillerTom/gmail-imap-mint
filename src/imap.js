@@ -1,13 +1,12 @@
 import { ImapFlow } from 'imapflow';
-import { simpleParser } from 'mailparser';
 import { getAccessToken, inboxAccount } from './token.js';
 
-async function withInbox(account, options, fn) {
+async function withInbox(account, fn) {
   const user = inboxAccount(account);
-  const accessToken = await getAccessToken(user, options);
+  const accessToken = await getAccessToken(user);
   const client = new ImapFlow({
-    host: options.imapHost || 'imap.gmail.com',
-    port: options.imapPort || 993,
+    host: 'imap.gmail.com',
+    port: 993,
     secure: true,
     auth: { user, accessToken },
     logger: false,
@@ -52,7 +51,7 @@ function integer(value, name, max) {
   return Number(value);
 }
 
-export async function searchMail({ account, from, subject, text, since, query, unseen, limit = 10, ...options }) {
+export async function searchMail({ account, from, subject, text, since, query, unseen, limit = 10 }) {
   const count = integer(limit, 'limit', 100);
   const criteria = {};
   if (from) criteria.from = from;
@@ -68,7 +67,7 @@ export async function searchMail({ account, from, subject, text, since, query, u
   }
   if (unseen) criteria.seen = false;
 
-  return withInbox(account, options, async (client) => {
+  return withInbox(account, async (client) => {
     const uids = await client.search(criteria, { uid: true });
     // ImapFlow returns false on a failed SEARCH. Only [] means no matches.
     if (!Array.isArray(uids)) throw new Error('IMAP search failed');
@@ -87,13 +86,14 @@ export async function searchMail({ account, from, subject, text, since, query, u
   });
 }
 
-export async function readMessage({ account, uid, maxChars = 50000, ...options }) {
+export async function readMessage({ account, uid, maxChars = 50000 }) {
   const numericUid = integer(uid, 'uid', 4294967295);
   const cap = integer(maxChars, 'max-chars', 50000);
-  const msg = await withInbox(account, options, (client) =>
+  const msg = await withInbox(account, (client) =>
     client.fetchOne(String(numericUid), { source: true }, { uid: true })
   );
   if (!msg?.source) throw new Error(`Message UID ${numericUid} not found`);
+  const { simpleParser } = await import('mailparser');
   const parsed = await simpleParser(msg.source, { skipTextToHtml: true });
   const body = parsed.text || '';
   // Preserve whole Unicode characters at the requested boundary.

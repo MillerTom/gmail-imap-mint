@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { ImapFlow } from 'imapflow';
-import { DEFAULT_TOKEN_URL, getAccessToken, listTokens, loadToken, tokenFilePath, getAccountsDir } from '../src/token.js';
+import { smtpTransport } from '../src/smtp.js';
+import { getAccessToken, listTokens, loadToken, tokenFilePath, getAccountsDir } from '../src/token.js';
 
 // Run explicitly with npm run test:live. Keep addresses, OAuth responses and
 // all message data out of test reports, including on assertion failures.
 const accounts = listTokens();
 function run(email, command, ...args) {
   const result = spawnSync(process.execPath, ['src/cli.js', command, ...args], {
-    env: { ...process.env, GMAIL_IMAP_MINT_ACCOUNT: email, GMAIL_IMAP_MINT_TOKEN_URL: DEFAULT_TOKEN_URL },
+    env: { ...process.env, GMAIL_IMAP_MINT_ACCOUNT: email },
     encoding: 'utf8', timeout: 45000,
   });
   assert.equal(result.status, 0, `${command} failed`);
@@ -41,9 +42,9 @@ for (const [index, { email }] of accounts.entries()) {
   test(`Account ${index + 1} can search and read without changing the seen flag`, { timeout: 150000 }, async (t) => {
     let accessToken;
     try {
-      accessToken = await getAccessToken(email, { tokenUrl: DEFAULT_TOKEN_URL });
-    } catch (err) {
-      assert.fail(`OAuth refresh failed (${err.cause?.code ?? err.code ?? 'check login and connectivity'}).`);
+      accessToken = await getAccessToken(email);
+    } catch {
+      assert.fail('OAuth refresh failed. Check login and connectivity.');
     }
     const client = new ImapFlow({
       host: 'imap.gmail.com', port: 993, secure: true, logger: false,
@@ -81,6 +82,18 @@ for (const [index, { email }] of accounts.entries()) {
       assert.fail('Could not verify the live IMAP session. Check account access and connectivity.');
     } finally {
       try { await client.logout(); } catch { client.close(); }
+    }
+  });
+
+  test(`Account ${index + 1} authenticates with Gmail SMTP without sending`, { timeout: 90000 }, async () => {
+    let transport;
+    try {
+      transport = await smtpTransport(email);
+      await transport.verify();
+    } catch {
+      assert.fail('SMTP authentication check failed. Check login and connectivity.');
+    } finally {
+      transport?.close();
     }
   });
 }

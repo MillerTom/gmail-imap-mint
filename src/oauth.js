@@ -1,127 +1,62 @@
 import http from 'node:http';
-import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { saveToken, validateEmail, DEFAULT_TOKEN_URL } from './token.js';
+import { randomBytes } from 'node:crypto';
+import open from 'open';
+import { googleClient, MAIL_SCOPE, saveToken, tokenFields, validateEmail } from './token.js';
 
-export const DEFAULT_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-export const DEFAULT_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
-export const DEFAULT_SCOPES = ['https://mail.google.com/', 'openid', 'email'];
-
-export function createPkce() {
-  const verifier = crypto.randomBytes(32).toString('base64url');
-  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-  return { verifier, challenge };
-}
-
-export function createAuthorizationRequest({ clientId, redirectUri, scopes, state, codeChallenge, authUrl = DEFAULT_AUTH_URL }) {
-  const url = new URL(authUrl);
-  url.searchParams.set('client_id', clientId);
-  url.searchParams.set('redirect_uri', redirectUri);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', (Array.isArray(scopes) ? scopes : [scopes]).join(' '));
-  url.searchParams.set('state', state);
-  url.searchParams.set('code_challenge', codeChallenge);
-  url.searchParams.set('code_challenge_method', 'S256');
-  url.searchParams.set('access_type', 'offline');
-  url.searchParams.set('prompt', 'consent');
-  url.searchParams.set('include_granted_scopes', 'true');
-  return url.toString();
-}
+const scopes = [MAIL_SCOPE, 'openid', 'email'];
 
 function reply(res, status, message) {
-  const title = status === 200 ? 'Login complete' : 'Login failed';
-  const text = message.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   res.writeHead(status, {
-    'content-type': 'text/html; charset=utf-8',
+    'content-type': 'text/plain; charset=utf-8',
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
-    'content-security-policy': "default-src 'none'",
+    'x-content-type-options': 'nosniff',
     connection: 'close',
   });
-  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>${text}</p></body></html>`);
+  res.end(message);
 }
 
-function openInBrowser(url) {
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
-  const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
-  child.on('error', () => {}); // The URL is also printed for manual login.
-  child.unref();
-}
-
-export async function exchangeCode({ code, redirectUri, verifier, clientId, clientSecret, expectedEmail, scopes, tokenUrl, userinfoUrl, fetchImpl, signal }) {
-  const form = new URLSearchParams({
-    grant_type: 'authorization_code',
-    code,
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    code_verifier: verifier,
-  });
-  if (clientSecret) form.set('client_secret', clientSecret);
-
-  let response;
+async function exchangeCode(client, grant, expectedEmail) {
+  let tokens;
   try {
-    response = await fetchImpl(tokenUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: form.toString(),
-      redirect: 'error',
-      signal,
-    });
-  } catch {
-    throw new Error('Network error contacting Google token endpoint.');
+    ({ tokens } = await client.getToken(grant));
+  } catch (err) {
+    if (!err.response) throw new Error('Network error contacting Google token endpoint.');
+    throw new Error('Token exchange failed. Check your Desktop app credentials.');
   }
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.access_token) throw new Error('Token exchange failed. Check your Desktop app credentials.');
-  if (!data.refresh_token) throw new Error('Google did not return a refresh token. Revoke prior access or retry login.');
-  const scope = data.scope ?? scopes.join(' ');
-  if (typeof scope !== 'string' || !scope.split(/\s+/).includes('https://mail.google.com/')) {
-    throw new Error('Google did not grant Gmail IMAP access. Run login again and review the requested permissions.');
-  }
-
+  const access = tokenFields(tokens);
+  client.setCredentials({ access_token: access.accessToken });
+  let user;
   try {
-    response = await fetchImpl(userinfoUrl, {
-      headers: { authorization: `Bearer ${data.access_token}` },
-      redirect: 'error',
-      signal,
-    });
-  } catch {
-    throw new Error('Network error fetching Google userinfo.');
+    ({ data: user } = await client.request({ url: 'https://openidconnect.googleapis.com/v1/userinfo' }));
+  } catch (err) {
+    if (!err.response) throw new Error('Network error fetching Google userinfo.');
+    throw new Error('Could not read verified email from Google userinfo.');
   }
-  const user = await response.json().catch(() => null);
-  if (!response.ok || !user?.email) throw new Error('Could not read verified email from Google userinfo.');
+  if (!user?.email) throw new Error('Could not read verified email from Google userinfo.');
   if (user.email_verified !== true) throw new Error('Google account email is not verified.');
   const email = validateEmail(user.email);
-  if (expectedEmail && email !== expectedEmail) throw new Error('Logged-in account does not match expected email. Choose the correct account and retry.');
-  return {
-    email, clientId, clientSecret: clientSecret || undefined,
-    refreshToken: data.refresh_token, accessToken: data.access_token,
-    expiryDate: Date.now() + Number(data.expires_in || 3600) * 1000,
-    scope,
-  };
+  if (email !== expectedEmail) throw new Error('Logged-in account does not match expected email. Choose the correct account and retry.');
+  return { email, ...access };
 }
 
 export async function login({
   clientId,
   clientSecret,
   expectedEmail,
-  openBrowser: shouldOpen = true,
+  openBrowser = true,
   timeoutMs = 600000,
-  fetchImpl = globalThis.fetch,
-  tokenUrl = process.env.GMAIL_IMAP_MINT_TOKEN_URL || DEFAULT_TOKEN_URL,
-  userinfoUrl = process.env.GMAIL_IMAP_MINT_USERINFO_URL || DEFAULT_USERINFO_URL,
-  authUrl = process.env.GMAIL_IMAP_MINT_AUTH_URL || DEFAULT_AUTH_URL,
-  scopes = DEFAULT_SCOPES,
   onUrl = (url) => process.stderr.write(`Open this URL to authorize:\n${url}\n`),
 }) {
   if (!clientId) throw new Error('clientId is required');
-  if (expectedEmail !== undefined) expectedEmail = validateEmail(expectedEmail);
-  const state = crypto.randomBytes(24).toString('base64url');
-  const { verifier, challenge } = createPkce();
+  expectedEmail = validateEmail(expectedEmail);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const client = await googleClient({ clientId, clientSecret }, signal);
+  const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
+  const state = randomBytes(24).toString('base64url');
 
   return new Promise((resolve, reject) => {
-    const controller = new AbortController();
-    const { signal } = controller;
     let redirectUri;
     let exchanging = false;
     const finish = (err, result) => {
@@ -146,16 +81,13 @@ export async function login({
         const code = q.get('code');
         if (!code) throw new Error('Missing authorization code in callback.');
         exchanging = true;
-        const record = await exchangeCode({
-          code, redirectUri, verifier, clientId, clientSecret, expectedEmail, scopes,
-          tokenUrl, userinfoUrl, fetchImpl, signal,
-        });
+        const record = await exchangeCode(client, { code, codeVerifier, redirect_uri: redirectUri }, expectedEmail);
         if (signal.aborted) return;
-        const storedAt = saveToken(record);
-        reply(res, 200, `Signed in as ${record.email}. You can close this tab and return to the terminal.`);
+        const storedAt = saveToken({ ...record, clientId, clientSecret });
+        reply(res, 200, 'Login complete. You can close this tab and return to the terminal.');
         finish(null, { email: record.email, scope: record.scope, expiryDate: record.expiryDate, storedAt });
       } catch (err) {
-        reply(res, exchanging ? 500 : 400, 'Return to the terminal for details.');
+        reply(res, exchanging ? 500 : 400, 'Login failed. Return to the terminal for details.');
         finish(err);
       }
     });
@@ -163,14 +95,18 @@ export async function login({
     server.on('error', () => finish(new Error('Cannot start the local login callback. Allow loopback connections and retry.')));
     const timer = setTimeout(() => {
       finish(new Error('OAuth login timed out. Run login again.'));
-      server.closeAllConnections?.();
+      server.closeAllConnections();
     }, timeoutMs);
     server.listen(0, '127.0.0.1', () => {
       try {
         redirectUri = `http://127.0.0.1:${server.address().port}/callback`;
-        const url = createAuthorizationRequest({ clientId, redirectUri, scopes, state, codeChallenge: challenge, authUrl });
+        const url = client.generateAuthUrl({
+          redirect_uri: redirectUri, scope: scopes, state,
+          code_challenge: codeChallenge, code_challenge_method: 'S256',
+          access_type: 'offline', prompt: 'consent', include_granted_scopes: true,
+        });
         onUrl(url);
-        if (shouldOpen) openInBrowser(url);
+        if (openBrowser) open(url).catch(() => {}); // The URL is also printed for manual login.
       } catch {
         finish(new Error('Cannot start browser authorization. Check the OAuth configuration or try --no-open.'));
       }

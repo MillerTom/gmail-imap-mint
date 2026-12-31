@@ -2,10 +2,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { login } from './oauth.js';
 import { listTokens } from './token.js';
-import { searchMail, readMessage } from './imap.js';
-import { sendMail } from './smtp.js';
 
 const HELP = `gmail-imap-mint - OAuth2 IMAP/SMTP bridge for Gmail (clean JSON output)
 
@@ -101,6 +98,12 @@ export async function main(argv = process.argv.slice(2)) {
     if (typeof value === 'string' && key !== 'body' && !value.trim()) throw new Error(`Missing value for --${key}`);
   }
 
+  const result = await run(command, opts);
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+async function run(command, opts) {
+  if (command === 'accounts') return listTokens();
   if (command === 'login') {
     const expectedEmail = requireOpt(opts, 'email');
     let clientId = opts['client-id'] || process.env.GOOGLE_CLIENT_ID;
@@ -111,29 +114,28 @@ export async function main(argv = process.argv.slice(2)) {
       clientSecret = creds.clientSecret || clientSecret;
     }
     if (!clientId) throw new Error('Provide --credentials-file or --client-id (or GOOGLE_CLIENT_ID)');
-    const result = await login({
+    const { login } = await import('./oauth.js');
+    return login({
       clientId,
       clientSecret,
       expectedEmail,
       openBrowser: !opts['no-open'],
     });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (command === 'accounts') {
-    process.stdout.write(`${JSON.stringify(listTokens(), null, 2)}\n`);
-  } else if (command === 'search') {
-    const result = await searchMail(opts);
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (command === 'read') {
-    const result = await readMessage({
+  }
+  if (command === 'search' || command === 'read') {
+    const { searchMail, readMessage } = await import('./imap.js');
+    if (command === 'search') return searchMail(opts);
+    return readMessage({
       account: opts.account,
       uid: requireOpt(opts, 'uid'),
       maxChars: opts['max-chars'],
     });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (command === 'send') {
+  }
+  if (command === 'send') {
+    const { sendMail } = await import('./smtp.js');
     if (opts['body-file'] && opts.body !== undefined) throw new Error('Choose --body or --body-file.');
     const text = opts['body-file'] ? fs.readFileSync(opts['body-file'], 'utf8') : (opts.body ?? '');
-    const result = await sendMail({
+    return sendMail({
       account: requireOpt(opts, 'account'),
       to: requireOpt(opts, 'to'),
       subject: requireOpt(opts, 'subject'),
@@ -141,7 +143,6 @@ export async function main(argv = process.argv.slice(2)) {
       replyTo: opts['reply-to'],
       dryRun: Boolean(opts['dry-run']),
     });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   }
 }
 

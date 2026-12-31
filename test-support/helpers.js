@@ -28,7 +28,3 @@ export function storeAccount(overrides = {}) {
     ...overrides,
   });
 }
-
-export function response(data, status = 200) {
-  return Response.json(data, { status });
-}

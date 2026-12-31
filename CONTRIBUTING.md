@@ -11,10 +11,9 @@ Use Node 20 or newer. Node 24 is used for coverage and packaging.
 
 ## Tests
 
-- `npm test` runs the offline `node:test` suite. Use temporary account stores, native Node mocks, fixture mail and Nodemailer's stream transport. Never send real emails in tests.
-- `GIM_TEST_LOOPBACK=1 npm test` also exercises OAuth callbacks on a random localhost port. All Google endpoints remain stubbed.
+- `npm test` runs the offline `node:test` suite. It uses temporary account stores, Node mocks, fixture mail and Nodemailer's stream transport. OAuth tests use a random loopback port and stub HTTP requests to Google. Never send real emails in tests.
 - `npm run test:coverage` checks at least 90% line coverage, 80% branch coverage and 90% function coverage across `src/` on Node 24.
-- `npm run test:live` is a separate, opt-in Gmail integration test. Run it on a trusted machine with signed-in accounts you are authorized to test. It checks local token permissions and account output, refreshes credentials as needed, searches each inbox, and reads one message from each nonempty inbox. It checks the IMAP seen flag before and after. Concurrent inbox activity can affect the result. Use `GMAIL_IMAP_MINT_HOME` to select a separate set of test accounts.
+- `npm run test:live` is a separate, opt-in Gmail integration test. Run it on a trusted machine with signed-in accounts you are authorized to test. It checks local token permissions and account output, refreshes credentials as needed, searches each inbox and reads one message from each nonempty inbox. It checks the IMAP seen flag before and after and verifies SMTP login without sending. Concurrent inbox activity can affect the result. Use `GMAIL_IMAP_MINT_HOME` to select a separate set of test accounts.
 
 Never place Gmail credentials or mail data in GitHub Actions, commits, issues or logs. Use fictional addresses under `example.com` in fixtures and docs. Keep help and errors plain and linear for screen readers. Preserve JSON stdout and document any changes to command behavior.
 

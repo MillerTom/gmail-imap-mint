@@ -38,8 +38,6 @@ jobs:
         if: matrix.node == 24 && matrix.os == 'ubuntu-latest'
         run: npm audit --omit=dev --audit-level=high
       - name: Offline tests and local OAuth callback
-        env:
-          GIM_TEST_LOOPBACK: '1'
         run: npm ${{ matrix.node == 24 && matrix.os == 'ubuntu-latest' && 'run test:coverage' || 'test' }}
 
   package:

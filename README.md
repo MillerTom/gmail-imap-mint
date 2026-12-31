@@ -73,7 +73,7 @@ Remove `--dry-run` only when ready to send. Use comma-separated recipients, `--r
 
 ## Privacy and troubleshooting
 
-- Login uses a random IPv4 loopback port, PKCE S256, a state check and verified email matching. It requests `https://mail.google.com/ openid email`.
+- Login uses [Google’s Node.js auth library](https://github.com/googleapis/google-auth-library-nodejs) for PKCE S256, consent, token exchange and refresh. The CLI checks the random state on a local IPv4 loopback port and matches the verified Google email to `--email`. It requests `https://mail.google.com/ openid email`.
 - Tokens are stored as plaintext under `~/.config/gmail-imap-mint/accounts/`, or `$GMAIL_IMAP_MINT_HOME/accounts/`. Filenames use the SHA-256 of the normalized email. Writes use a temporary file and rename. On POSIX the account directory is `0700` and files are `0600`. Keep the directory private on Windows.
 - Access tokens refresh automatically. If the refresh token expires or you revoke access, run `login` again. For external apps in Testing with mail access, Google limits refresh tokens to [seven days](https://developers.google.com/identity/protocols/oauth2#expiration).
 - [Personal Gmail enables IMAP automatically](https://support.google.com/mail/answer/7126229?hl=en). Managed accounts may require Workspace administrator approval.
@@ -81,7 +81,9 @@ Remove `--dry-run` only when ready to send. Use comma-separated recipients, `--r
 
 ## Verification
 
-`npm test` uses temporary accounts and mocked network calls. `npm run test:live` explicitly tests the locally signed-in accounts against Gmail. It searches INBOX, reads a sample and compares the seen flag before and after. It never sends mail. CI does not run the live suite or need Gmail credentials.
+`npm test` uses temporary accounts, a real loopback callback and mocked calls to Google. CI runs these tests without Gmail credentials.
+
+`npm run test:live` checks all locally signed-in accounts against Gmail. It searches INBOX, reads one sample per nonempty inbox and compares the seen flag before and after. [Nodemailer’s `verify()`](https://nodemailer.com/smtp#verifying-the-configuration) checks SMTP authentication without sending a message. Run this only on a trusted machine.
 
 See the [roadmap](https://github.com/MillerTom/gmail-imap-mint/issues/1) and [contributing guide](CONTRIBUTING.md).
 

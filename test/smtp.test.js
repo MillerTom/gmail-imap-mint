@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import nodemailer from 'nodemailer';
-import { sendMail } from '../src/smtp.js';
+import { sendMail, smtpTransport } from '../src/smtp.js';
 import { email, storeAccount, tempHome } from '../test-support/helpers.js';
 
 const message = {
@@ -11,39 +11,41 @@ const message = {
 
 test('dry-run needs no token, creates no transport and does not print the body', async (t) => {
   tempHome(t);
-  const result = await sendMail({ ...message, dryRun: true }, {
-    createTransport: () => assert.fail('opened a transport'),
-    fetchImpl: () => assert.fail('contacted OAuth'),
-  });
+  t.mock.method(nodemailer, 'createTransport', () => assert.fail('opened a transport'));
+  const result = await sendMail({ ...message, dryRun: true });
   assert.deepEqual(result, {
     dryRun: true, from: email, to: ['bob@example.com', 'carol@example.com'],
     subject: message.subject, bodyChars: 13,
   });
 });
 
-test('SMTP uses TLS, OAuth and an explicit sender, then closes the transport', async (t) => {
+test('the Nodemailer Gmail preset uses authenticated SMTP over TLS', async (t) => {
   tempHome(t);
   storeAccount();
-  let closed = false;
-  let payload;
-  const result = await sendMail(message, {
-    createTransport(config) {
-      assert.equal(config.host, 'smtp.gmail.com');
-      assert.equal(config.port, 465);
-      assert.equal(config.secure, true);
-      assert.deepEqual(config.auth, { type: 'OAuth2', user: email, accessToken: 'test-access' });
-      assert.equal(config.disableFileAccess, true);
-      assert.equal(config.disableUrlAccess, true);
-      return {
-        async sendMail(data) {
-          payload = data;
-          return { accepted: [data.to[0]], rejected: [data.to[1]], messageId: 'sent-id' };
-        },
-        close() { closed = true; },
-      };
-    },
-  });
-  assert.equal(closed, true);
+  const transport = await smtpTransport(email);
+  t.after(() => transport.close());
+  const config = transport.transporter.options;
+  assert.equal(config.host, 'smtp.gmail.com');
+  assert.equal(config.port, 465);
+  assert.equal(config.secure, true);
+  assert.equal(config.forceAuth, true);
+});
+
+test('SMTP uses OAuth and an explicit sender, then closes the transport', async (t) => {
+  tempHome(t);
+  storeAccount();
+  const close = t.mock.fn();
+  const deliver = t.mock.fn(async ({ to }) => ({
+    accepted: [to[0]], rejected: [to[1]], messageId: 'sent-id',
+  }));
+  const transport = t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: deliver, close }));
+  const result = await sendMail(message);
+  const [config] = transport.mock.calls[0].arguments;
+  assert.deepEqual(config.auth, { type: 'OAuth2', user: email, accessToken: 'test-access' });
+  assert.equal(config.disableFileAccess, true);
+  assert.equal(config.disableUrlAccess, true);
+  assert.equal(close.mock.callCount(), 1);
+  const [payload] = deliver.mock.calls[0].arguments;
   assert.deepEqual(payload, {
     from: email, to: ['bob@example.com', 'carol@example.com'],
     subject: message.subject, text: message.text, replyTo: message.replyTo,
@@ -57,27 +59,25 @@ test('SMTP uses TLS, OAuth and an explicit sender, then closes the transport', a
 test('installed Nodemailer composes mail using its offline stream transport', async (t) => {
   tempHome(t);
   storeAccount();
-  const result = await sendMail(message, {
-    createTransport: () => nodemailer.createTransport({ streamTransport: true, buffer: true }),
-  });
+  const stream = nodemailer.createTransport({ streamTransport: true, buffer: true });
+  t.mock.method(nodemailer, 'createTransport', () => stream);
+  const result = await sendMail(message);
   assert.match(result.messageId, /@example\.com>/);
 });
 
 test('failed SMTP delivery closes transport, redacts the server error and discourages automatic retries', async (t) => {
   tempHome(t);
   storeAccount();
-  let closed = false;
-  await assert.rejects(sendMail(message, {
-    createTransport: () => ({
-      sendMail: async () => { throw Object.assign(new Error('private-data'), { code: 'ECONNRESET' }); },
-      close() { closed = true; },
-    }),
-  }), (err) => {
+  const close = t.mock.fn();
+  const deliver = t.mock.fn(async () => { throw new Error('private-data'); });
+  t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: deliver, close }));
+  await assert.rejects(sendMail(message), (err) => {
     assert.match(err.message, /Check Sent Mail/);
     assert.doesNotMatch(err.message, /private-data/);
     return true;
   });
-  assert.equal(closed, true);
+  assert.equal(deliver.mock.callCount(), 1);
+  assert.equal(close.mock.callCount(), 1);
 });
 
 test('missing recipients and multiline headers fail even in dry-run', async () => {
