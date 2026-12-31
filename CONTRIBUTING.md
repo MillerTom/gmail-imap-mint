@@ -25,7 +25,9 @@ For larger changes, coordinate in a [GitHub issue](https://github.com/MillerTom/
 
 **Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. Maintainers must approve workflow runs from outside contributors' forks. Review the diff before approving a run, including any changes to workflows and tests. A passing PR can merge without a second confirmation.
 
-[CI](.github/workflows/ci.yml) runs supported Node LTS lines 22, 24 and 26 on Linux and Node 24 on macOS and Windows. The Linux job on Node 24 runs lint, coverage, npm signature verification and a dependency audit that includes development tools. GitHub reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
+[CI](.github/workflows/ci.yml) runs Node 22, 24 and 26 on Linux x64, plus Node 24 on Linux ARM64, macOS 26 Intel and Windows x64. The Linux x64 job on Node 24 runs lint, coverage, npm signature verification and a dependency audit that includes development tools. GitHub reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
+
+Use GitHub-owned actions pinned to full commit SHAs. Dependabot proposes updates to those pins.
 
 The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It matches the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires an up-to-date branch. Resolve conflicts and update stale branches. Keep required check names in sync with the CI matrix.
 
