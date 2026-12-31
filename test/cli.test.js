@@ -29,7 +29,7 @@ test('help works through the npm bin symlink and paths with spaces', (t) => {
   assert.match(help.stdout, /Usage:/);
   assert.match(help.stdout, /--dry-run/);
   assert.match(help.stdout, /--query/);
-  assert.doesNotMatch(help.stdout, /\x1b/);
+  assert.ok(!help.stdout.includes('\x1b'), 'Help must be free of terminal escape sequences');
   if (process.platform !== 'win32') {
     const link = path.join(process.env.GMAIL_IMAP_MINT_HOME, 'mint link');
     fs.symlinkSync(path.resolve('src/cli.js'), link);

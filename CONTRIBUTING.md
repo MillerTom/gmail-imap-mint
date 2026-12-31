@@ -4,6 +4,7 @@
 git clone https://github.com/MillerTom/gmail-imap-mint.git
 cd gmail-imap-mint
 npm ci --engine-strict --ignore-scripts
+npm run lint
 npm test
 ```
 
@@ -11,6 +12,7 @@ Use Node 22 or newer. Node 24 is used for coverage and packaging.
 
 ## Tests
 
+- `npm run lint` applies Biome's recommended rules to the source and tests. CI treats warnings as errors.
 - `npm test` runs the offline `node:test` suite. It uses temporary account stores, Node mocks, fixture mail and Nodemailer's stream transport. OAuth tests use a random loopback port and stub HTTP requests to Google. Never send real emails in tests.
 - `npm run test:coverage` checks at least 90% line coverage, 80% branch coverage and 90% function coverage across `src/` on Node 24.
 - `npm run test:live` is a separate, opt-in Gmail integration test. Run it on a trusted machine with signed-in accounts you are authorized to test. It checks local token permissions and account output, refreshes credentials as needed, searches each inbox and reads one message from each nonempty inbox. It checks the IMAP seen flag before and after and verifies SMTP login without sending. Concurrent inbox activity can affect the result. Use `GMAIL_IMAP_MINT_HOME` to select a separate set of test accounts.
@@ -23,7 +25,7 @@ For larger changes, coordinate in a [GitHub issue](https://github.com/MillerTom/
 
 **Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. Maintainers must approve workflow runs from outside contributors' forks. Review the diff before approving a run, including any changes to workflows and tests. A passing PR can merge without a second confirmation.
 
-[CI](.github/workflows/ci.yml) runs supported Node LTS lines 22, 24 and 26 on Linux and Node 24 on macOS and Windows. It checks npm signatures, audits production dependencies, reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
+[CI](.github/workflows/ci.yml) runs supported Node LTS lines 22, 24 and 26 on Linux and Node 24 on macOS and Windows. The Linux job on Node 24 runs lint, coverage, npm signature verification and a dependency audit that includes development tools. GitHub reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
 
 The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It matches the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires an up-to-date branch. Resolve conflicts and update stale branches. Keep required check names in sync with the CI matrix.
 
@@ -40,6 +42,8 @@ git push origin "refs/tags/$tag"
 ```
 
 The tag must match `vMAJOR.MINOR.PATCH`, the package version and a commit on `main`. Only a tag push publishes to GitHub Releases. The job downloads the same immutable artifact that passed verification and checks the archive and inventory again. Publishing to npm is outside this workflow.
+
+GitHub locks the tag and attached files when the release is published. If a release needs a fix, publish a new version. Run `gh release verify "$tag"` to verify the release and `gh release verify-asset "$tag" <file>` to check a downloaded file against it.
 
 ## Verify a build
 

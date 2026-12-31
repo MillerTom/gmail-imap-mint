@@ -12,6 +12,7 @@
     "src/*.js"
   ],
   "scripts": {
+    "lint": "biome lint --error-on-warnings src integration test test-support",
     "test": "node --test",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/*.js\" --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90",
     "test:live": "node --test integration/gmail.js"
@@ -43,5 +44,8 @@
     "mailparser": "^3.15.17",
     "nodemailer": "^11.4.1",
     "open": "^11.0.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12"
   }
 }
