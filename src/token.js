@@ -2,16 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { invalid, MintError } from './errors.js';
 
 export const DEFAULT_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]+$/;
 
 export function validateEmail(email) {
-  if (typeof email !== 'string') throw invalid('Account email must be a string');
+  if (typeof email !== 'string') throw new Error('Account email must be a string');
   const normalized = email.trim().toLowerCase();
   if (!EMAIL_RE.test(normalized) || normalized.length > 254 || normalized.includes('..')) {
-    throw invalid('Invalid account email address');
+    throw new Error('Invalid account email address');
   }
   return normalized;
 }
@@ -24,16 +23,13 @@ export function getAccountsDir() {
   return path.join(getHomeDir(), 'accounts');
 }
 
-export function accountKey(email) {
-  return crypto.createHash('sha256').update(validateEmail(email)).digest('hex');
-}
-
 export function tokenFilePath(email) {
-  return path.join(getAccountsDir(), `${accountKey(email)}.json`);
+  const hash = crypto.createHash('sha256').update(validateEmail(email)).digest('hex');
+  return path.join(getAccountsDir(), `${hash}.json`);
 }
 
 export function saveToken(record) {
-  if (!record?.email) throw invalid('Token record requires an email');
+  if (!record?.email) throw new Error('Token record requires an email');
   const filePath = tokenFilePath(record.email);
   const dir = getAccountsDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -53,7 +49,7 @@ export function saveToken(record) {
 function readRecord(filePath) {
   const record = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   const email = validateEmail(record.email);
-  if (tokenFilePath(email) !== filePath) throw invalid('Stored account does not match its file');
+  if (tokenFilePath(email) !== filePath) throw new Error('Stored account does not match its file');
   return { ...record, email };
 }
 
@@ -63,9 +59,9 @@ export function loadToken(email) {
     return readRecord(filePath);
   } catch (err) {
     if (err.code === 'ENOENT') {
-      throw new MintError('LOGIN_REQUIRED', `No stored token for ${validateEmail(email)}. Run login first.`);
+      throw new Error(`No stored token for ${validateEmail(email)}. Run login first.`);
     }
-    throw new MintError('ACCOUNT_ERROR', 'Cannot read the stored account. Check permissions or run login again.');
+    throw new Error('Cannot read the stored account. Check permissions or run login again.');
   }
 }
 
@@ -93,8 +89,8 @@ export function inboxAccount(account) {
   const requested = account ?? process.env.GMAIL_IMAP_MINT_ACCOUNT;
   if (requested !== undefined) return validateEmail(requested);
   const accounts = listTokens();
-  if (!accounts.length) throw new MintError('LOGIN_REQUIRED', 'No accounts found. Run login first.');
-  if (accounts.length > 1) throw new MintError('ACCOUNT_REQUIRED', 'Multiple accounts found. Choose --account or set GMAIL_IMAP_MINT_ACCOUNT.');
+  if (!accounts.length) throw new Error('No accounts found. Run login first.');
+  if (accounts.length > 1) throw new Error('Multiple accounts found. Choose --account or set GMAIL_IMAP_MINT_ACCOUNT.');
   return accounts[0].email;
 }
 
@@ -106,7 +102,7 @@ export async function getAccessToken(email, options = {}) {
     return record.accessToken;
   }
   if (!record.refreshToken || !record.clientId) {
-    throw new MintError('LOGIN_REQUIRED', 'Missing refresh credentials. Please run login again for this account.');
+    throw new Error('Missing refresh credentials. Please run login again for this account.');
   }
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -124,21 +120,19 @@ export async function getAccessToken(email, options = {}) {
       signal: AbortSignal.timeout(30000),
       redirect: 'error',
     });
-  } catch {
-    throw new MintError('NETWORK_ERROR', 'Network error while refreshing OAuth token.', { retryable: true });
+  } catch (err) {
+    throw new Error('Network error while refreshing OAuth token.', { cause: err.cause ?? err });
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     if (data?.error === 'invalid_grant') {
-      throw new MintError('LOGIN_REQUIRED', 'OAuth refresh failed (invalid_grant): run login again for this account');
+      throw new Error('OAuth refresh failed (invalid_grant): run login again for this account');
     }
-    throw new MintError('REFRESH_FAILED', 'OAuth token refresh failed. Check your OAuth client configuration.', {
-      retryable: res.status === 429 || res.status >= 500,
-    });
+    throw new Error('OAuth token refresh failed. Check your OAuth client configuration.');
   }
   const lifetime = Number(data?.expires_in ?? 3600);
   if (typeof data?.access_token !== 'string' || !data.access_token || !Number.isFinite(lifetime) || lifetime <= 0) {
-    throw new MintError('REFRESH_FAILED', 'Invalid OAuth token response. Stored credentials were left unchanged.');
+    throw new Error('Invalid OAuth token response. Stored credentials were left unchanged.');
   }
   const updated = {
     ...record,

@@ -1,13 +1,12 @@
 import nodemailer from 'nodemailer';
 import { getAccessToken, validateEmail } from './token.js';
-import { invalid, mailError } from './errors.js';
 
 export async function sendMail({ account, to, subject, text = '', replyTo, dryRun = false }, options = {}) {
   const from = validateEmail(account);
   const toList = (Array.isArray(to) ? to : String(to ?? '').split(',')).map((s) => s.trim()).filter(Boolean);
-  if (!toList.length) throw invalid('At least one recipient is required');
+  if (!toList.length) throw new Error('At least one recipient is required');
   if ([...toList, subject, replyTo].some((header) => /[\r\n\0]/.test(header))) {
-    throw invalid('Mail headers must be single lines');
+    throw new Error('Mail headers must be single lines');
   }
   if (dryRun) return { dryRun: true, from, to: toList, subject, bodyChars: text.length };
 
@@ -38,7 +37,7 @@ export async function sendMail({ account, to, subject, text = '', replyTo, dryRu
       messageId: info.messageId,
     };
   } catch (err) {
-    throw mailError(err, 'SMTP');
+    throw new Error('SMTP failed. Check Sent Mail before retrying to avoid duplicate delivery.', { cause: err });
   } finally {
     transporter.close();
   }

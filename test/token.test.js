@@ -61,16 +61,16 @@ test('account inference chooses only an unambiguous account, and never overrides
     else process.env.GMAIL_IMAP_MINT_ACCOUNT = prev;
   });
   delete process.env.GMAIL_IMAP_MINT_ACCOUNT;
-  assert.throws(() => inboxAccount(), { code: 'LOGIN_REQUIRED' });
-  assert.throws(() => loadToken(email), { code: 'LOGIN_REQUIRED' });
+  assert.throws(() => inboxAccount(), /login/i);
+  assert.throws(() => loadToken(email), /login/i);
   storeAccount();
   assert.equal(inboxAccount(), email);
   storeAccount({ email: 'bob@example.com' });
-  assert.throws(() => inboxAccount(), { code: 'ACCOUNT_REQUIRED' });
+  assert.throws(() => inboxAccount(), /Multiple accounts/);
   process.env.GMAIL_IMAP_MINT_ACCOUNT = 'BOB@example.com';
   assert.equal(inboxAccount(), 'bob@example.com');
   assert.equal(inboxAccount(email), email);
-  assert.throws(() => inboxAccount(''), { code: 'INVALID_ARGUMENT' });
+  assert.throws(() => inboxAccount(''), /Invalid account/);
 });
 
 test('account listing never leaks tokens and rejects corrupt or substituted account files', (t) => {
@@ -80,10 +80,10 @@ test('account listing never leaks tokens and rejects corrupt or substituted acco
   assert.deepEqual(listTokens().map((row) => row.email), [email, 'bob@example.com']);
   assert.doesNotMatch(JSON.stringify(listTokens()), /private-client|test-access|test-refresh/);
   fs.copyFileSync(another, existing);
-  assert.throws(() => loadToken(email), { code: 'ACCOUNT_ERROR' });
+  assert.throws(() => loadToken(email), /stored account/i);
   fs.writeFileSync(another, 'bad JSON test-secret');
   assert.throws(() => loadToken('bob@example.com'), (err) => {
-    assert.equal(err.code, 'ACCOUNT_ERROR');
+    assert.match(err.message, /stored account/i);
     assert.doesNotMatch(err.message, /test-secret/);
     return true;
   });
@@ -94,15 +94,15 @@ test('bad refresh results leave the previous file unchanged and expose no raw re
   tempHome(t);
   const file = storeAccount({ expiryDate: 1 });
   const before = fs.readFileSync(file);
-  for (const [fetchImpl, retryable] of [
-    [async () => response({ error: 'private-error' }, 500), true],
-    [async () => response({ error: 'private-error' }, 400), false],
-    [async () => response({}), false],
-    [async () => response({ access_token: 'private-error', expires_in: -1 }), false],
-    [async () => { throw new Error('private-error'); }, true],
+  for (const fetchImpl of [
+    async () => response({ error: 'private-error' }, 500),
+    async () => response({ error: 'private-error' }, 400),
+    async () => new Response('<html>private-error</html>'),
+    async () => response({}),
+    async () => response({ access_token: 'private-error', expires_in: -1 }),
+    async () => { throw new Error('private-error'); },
   ]) {
     await assert.rejects(getAccessToken(email, { fetchImpl }), (err) => {
-      assert.equal(err.retryable, retryable);
       assert.doesNotMatch(err.message, /private-error/);
       return true;
     });
@@ -113,7 +113,7 @@ test('bad refresh results leave the previous file unchanged and expose no raw re
 test('a rotated refresh token is persisted and missing credentials request a fresh login', async (t) => {
   tempHome(t);
   storeAccount({ expiryDate: 1, refreshToken: null });
-  await assert.rejects(getAccessToken(email), { code: 'LOGIN_REQUIRED' });
+  await assert.rejects(getAccessToken(email), /login/i);
   storeAccount({ expiryDate: 1, clientSecret: 'test-secret' });
   const access = await getAccessToken(email, {
     fetchImpl: async (_url, options) => {

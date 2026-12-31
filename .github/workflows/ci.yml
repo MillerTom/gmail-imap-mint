@@ -34,6 +34,9 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit production dependencies
+        if: matrix.node == 24 && matrix.os == 'ubuntu-latest'
+        run: npm audit --omit=dev --audit-level=high
       - name: Offline tests and local OAuth callback
         env:
           GIM_TEST_LOOPBACK: '1'
@@ -57,7 +60,19 @@ jobs:
         run: |
           test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - run: npm run test:package
+      - name: Install and run the packed CLI
+        run: |
+          mkdir dist
+          npm pack --ignore-scripts --pack-destination dist
+          prefix="$RUNNER_TEMP/package test"
+          npm install --global --prefix "$prefix" --ignore-scripts --no-audit --no-fund ./dist/*.tgz
+          export GMAIL_IMAP_MINT_HOME="$RUNNER_TEMP/empty"
+          cli="$prefix/bin/gmail-imap-mint"
+          "$cli" --help | grep 'Usage:'
+          "$cli" accounts | jq -e '. == []'
+          "$cli" send --account alice@example.com --to bob@example.com --subject Test --dry-run | jq -e '.dryRun == true'
+          cd dist
+          sha256sum ./*.tgz > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gmail-imap-mint

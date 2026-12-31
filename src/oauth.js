@@ -2,7 +2,6 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { saveToken, validateEmail, DEFAULT_TOKEN_URL } from './token.js';
-import { invalid, MintError, publicError } from './errors.js';
 
 export const DEFAULT_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const DEFAULT_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -50,11 +49,7 @@ function openInBrowser(url) {
   child.unref();
 }
 
-function loginError(message) {
-  return new MintError('LOGIN_FAILED', message);
-}
-
-async function exchangeCode({ code, redirectUri, verifier, clientId, clientSecret, expectedEmail, scopes, tokenUrl, userinfoUrl, fetchImpl, signal }) {
+export async function exchangeCode({ code, redirectUri, verifier, clientId, clientSecret, expectedEmail, scopes, tokenUrl, userinfoUrl, fetchImpl, signal }) {
   const form = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
@@ -74,14 +69,14 @@ async function exchangeCode({ code, redirectUri, verifier, clientId, clientSecre
       signal,
     });
   } catch {
-    throw new MintError('NETWORK_ERROR', 'Network error contacting Google token endpoint.', { retryable: true });
+    throw new Error('Network error contacting Google token endpoint.');
   }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.access_token) throw loginError('Token exchange failed. Check your Desktop app credentials.');
-  if (!data.refresh_token) throw loginError('Google did not return a refresh token. Revoke prior access or retry login.');
+  if (!response.ok || !data?.access_token) throw new Error('Token exchange failed. Check your Desktop app credentials.');
+  if (!data.refresh_token) throw new Error('Google did not return a refresh token. Revoke prior access or retry login.');
   const scope = data.scope ?? scopes.join(' ');
   if (typeof scope !== 'string' || !scope.split(/\s+/).includes('https://mail.google.com/')) {
-    throw loginError('Google did not grant Gmail IMAP access. Run login again and review the requested permissions.');
+    throw new Error('Google did not grant Gmail IMAP access. Run login again and review the requested permissions.');
   }
 
   try {
@@ -91,13 +86,13 @@ async function exchangeCode({ code, redirectUri, verifier, clientId, clientSecre
       signal,
     });
   } catch {
-    throw new MintError('NETWORK_ERROR', 'Network error fetching Google userinfo.', { retryable: true });
+    throw new Error('Network error fetching Google userinfo.');
   }
   const user = await response.json().catch(() => null);
-  if (!response.ok || !user?.email) throw loginError('Could not read verified email from Google userinfo.');
-  if (user.email_verified !== true) throw loginError('Google account email is not verified.');
+  if (!response.ok || !user?.email) throw new Error('Could not read verified email from Google userinfo.');
+  if (user.email_verified !== true) throw new Error('Google account email is not verified.');
   const email = validateEmail(user.email);
-  if (expectedEmail && email !== expectedEmail) throw loginError('Logged-in account does not match expected email. Choose the correct account and retry.');
+  if (expectedEmail && email !== expectedEmail) throw new Error('Logged-in account does not match expected email. Choose the correct account and retry.');
   return {
     email, clientId, clientSecret: clientSecret || undefined,
     refreshToken: data.refresh_token, accessToken: data.access_token,
@@ -113,14 +108,13 @@ export async function login({
   openBrowser: shouldOpen = true,
   timeoutMs = 600000,
   fetchImpl = globalThis.fetch,
-  createServer = http.createServer,
   tokenUrl = process.env.GMAIL_IMAP_MINT_TOKEN_URL || DEFAULT_TOKEN_URL,
   userinfoUrl = process.env.GMAIL_IMAP_MINT_USERINFO_URL || DEFAULT_USERINFO_URL,
   authUrl = process.env.GMAIL_IMAP_MINT_AUTH_URL || DEFAULT_AUTH_URL,
   scopes = DEFAULT_SCOPES,
   onUrl = (url) => process.stderr.write(`Open this URL to authorize:\n${url}\n`),
 }) {
-  if (!clientId) throw invalid('clientId is required');
+  if (!clientId) throw new Error('clientId is required');
   if (expectedEmail !== undefined) expectedEmail = validateEmail(expectedEmail);
   const state = crypto.randomBytes(24).toString('base64url');
   const { verifier, challenge } = createPkce();
@@ -139,18 +133,18 @@ export async function login({
       else resolve(result);
     };
 
-    const server = createServer(async (req, res) => {
+    const server = http.createServer(async (req, res) => {
       try {
         const request = new URL(req.url, 'http://127.0.0.1');
         if (req.method !== 'GET' || request.pathname !== '/callback') return reply(res, 404, 'Unknown path.');
         if (exchanging || signal.aborted) return reply(res, 409, 'Login is already in progress.');
         const q = request.searchParams;
-        if (q.get('state') !== state) throw loginError('OAuth state mismatch. Please retry login.');
+        if (q.get('state') !== state) throw new Error('OAuth state mismatch. Please retry login.');
         if (q.has('error')) {
-          throw loginError(q.get('error') === 'access_denied' ? 'Google authorization failed (access_denied).' : 'Google authorization failed.');
+          throw new Error(q.get('error') === 'access_denied' ? 'Google authorization failed (access_denied).' : 'Google authorization failed.');
         }
         const code = q.get('code');
-        if (!code) throw loginError('Missing authorization code in callback.');
+        if (!code) throw new Error('Missing authorization code in callback.');
         exchanging = true;
         const record = await exchangeCode({
           code, redirectUri, verifier, clientId, clientSecret, expectedEmail, scopes,
@@ -161,15 +155,14 @@ export async function login({
         reply(res, 200, `Signed in as ${record.email}. You can close this tab and return to the terminal.`);
         finish(null, { email: record.email, scope: record.scope, expiryDate: record.expiryDate, storedAt });
       } catch (err) {
-        const safe = publicError(err);
-        reply(res, exchanging ? 500 : 400, safe.message);
-        finish(safe);
+        reply(res, exchanging ? 500 : 400, 'Return to the terminal for details.');
+        finish(err);
       }
     });
 
-    server.on('error', () => finish(loginError('Cannot start the local login callback. Allow loopback connections and retry.')));
+    server.on('error', () => finish(new Error('Cannot start the local login callback. Allow loopback connections and retry.')));
     const timer = setTimeout(() => {
-      finish(loginError('OAuth login timed out. Run login again.'));
+      finish(new Error('OAuth login timed out. Run login again.'));
       server.closeAllConnections?.();
     }, timeoutMs);
     server.listen(0, '127.0.0.1', () => {
@@ -179,7 +172,7 @@ export async function login({
         onUrl(url);
         if (shouldOpen) openInBrowser(url);
       } catch {
-        finish(loginError('Cannot start browser authorization. Check the OAuth configuration or try --no-open.'));
+        finish(new Error('Cannot start browser authorization. Check the OAuth configuration or try --no-open.'));
       }
     });
   });

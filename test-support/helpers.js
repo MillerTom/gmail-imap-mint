@@ -30,5 +30,5 @@ export function storeAccount(overrides = {}) {
 }
 
 export function response(data, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => data };
+  return Response.json(data, { status });
 }
