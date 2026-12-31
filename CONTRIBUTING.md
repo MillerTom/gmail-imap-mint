@@ -3,7 +3,7 @@
 ```sh
 git clone https://github.com/MillerTom/gmail-imap-mint.git
 cd gmail-imap-mint
-npm ci --ignore-scripts
+npm ci --engine-strict --ignore-scripts
 npm test
 ```
 
@@ -21,9 +21,13 @@ For larger changes, coordinate in a [GitHub issue](https://github.com/MillerTom/
 
 ## CI and releases
 
+**Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. GitHub may require approval before running workflows from forks.
+
 [CI](.github/workflows/ci.yml) runs Node 20, 22, 24 and 26 on Linux and Node 24 on macOS and Windows. A separate job packs the project with npm and installs the actual archive in a temporary path before testing its executable. No Gmail sign-in is required.
 
-To prepare a release, update `package.json` and `package-lock.json` together, for example with `npm version minor --no-git-tag-version`. Review the changes, merge them into `main` and verify CI. Inspect `npm pack --dry-run` before publishing.
+The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It checks the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires the seven GitHub Actions checks and an up-to-date branch. Update a branch that falls behind `main` and resolve conflicts before merging. Keep the required check names in sync with any changes to the CI matrix.
+
+To prepare a release, update `package.json` and `package-lock.json` together, for example with `npm version minor --no-git-tag-version`. Review the changes before marking the PR ready and verify CI. Inspect `npm pack --dry-run` before publishing.
 
 From the intended commit on `main`, push only the stable version tag when you are ready for a public release.
 
