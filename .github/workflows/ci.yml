@@ -39,11 +39,14 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm ci --engine-strict --ignore-scripts --no-audit --no-fund
-      - name: Audit production dependencies and verify npm signatures
+      - name: Audit dependencies and verify npm signatures
         if: matrix.node == 24 && matrix.os == 'ubuntu-latest'
         run: |
-          npm audit --omit=dev --audit-level=high
+          npm audit --audit-level=high
           npm audit signatures
+      - name: Lint source and tests
+        if: matrix.node == 24 && matrix.os == 'ubuntu-latest'
+        run: npm run lint
       - name: Offline tests and local OAuth callback
         run: npm ${{ matrix.node == 24 && matrix.os == 'ubuntu-latest' && 'run test:coverage' || 'test' }}
 
