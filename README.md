@@ -17,7 +17,7 @@ gmail-imap-mint read --uid 42 --max-chars 2000
 
 ## Install
 
-Use Node.js 20 or newer. A supported [LTS release](https://nodejs.org/en/about/previous-releases) is recommended. To try the CLI without installing it globally, run
+Use Node.js 22 or newer. A supported [LTS release](https://nodejs.org/en/about/previous-releases) is recommended. To try the CLI without installing it globally, run
 
 ```sh
 npx --yes github:MillerTom/gmail-imap-mint accounts

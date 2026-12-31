@@ -7,7 +7,7 @@ npm ci --engine-strict --ignore-scripts
 npm test
 ```
 
-Use Node 20 or newer. Node 24 is used for coverage and packaging.
+Use Node 22 or newer. Node 24 is used for coverage and packaging.
 
 ## Tests
 
@@ -23,7 +23,7 @@ For larger changes, coordinate in a [GitHub issue](https://github.com/MillerTom/
 
 **Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. Maintainers must approve workflow runs from outside contributors' forks. Review the diff before approving a run, including any changes to workflows and tests. A passing PR can merge without a second confirmation.
 
-[CI](.github/workflows/ci.yml) runs Node 20, 22, 24 and 26 on Linux and Node 24 on macOS and Windows. It checks npm signatures, audits production dependencies, reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
+[CI](.github/workflows/ci.yml) runs supported Node LTS lines 22, 24 and 26 on Linux and Node 24 on macOS and Windows. It checks npm signatures, audits production dependencies, reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
 
 The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It matches the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires an up-to-date branch. Resolve conflicts and update stale branches. Keep required check names in sync with the CI matrix.
 
