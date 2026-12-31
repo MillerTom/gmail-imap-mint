@@ -1,89 +1,115 @@
 import { ImapFlow } from 'imapflow';
-import { simpleParser } from 'mailparser';
-import { getAccessToken, validateEmail } from './token.js';
+import { getAccessToken, inboxAccount } from './token.js';
 
-async function withClient(account, fn, options = {}) {
-  const user = validateEmail(account);
-  const accessToken = await getAccessToken(user, options);
+async function withInbox(account, fn) {
+  const user = inboxAccount(account);
+  const accessToken = await getAccessToken(user);
   const client = new ImapFlow({
-    host: options.imapHost || 'imap.gmail.com',
-    port: options.imapPort || 993,
+    host: 'imap.gmail.com',
+    port: 993,
     secure: true,
     auth: { user, accessToken },
     logger: false,
+    disableAutoIdle: true,
+    connectionTimeout: 15000,
+    socketTimeout: 30000,
   });
-  await client.connect();
+  let connectionError;
+  client.on('error', (err) => { connectionError = err; });
   try {
-    return await fn(client);
+    await client.connect();
+    const lock = await client.getMailboxLock('INBOX', { readOnly: true });
+    try {
+      const result = await fn(client);
+      if (connectionError) throw connectionError;
+      return result;
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    if (err.authenticationFailed) throw new Error('IMAP authentication failed. Check account access and run login again.');
+    throw new Error('IMAP request failed. Check the connection, Gmail access and search filters.', { cause: err });
   } finally {
     try { await client.logout(); } catch { client.close(); }
   }
 }
 
 function formatAddress(list) {
-  if (!Array.isArray(list) || !list.length) return '';
+  if (!Array.isArray(list)) return '';
   return list.map((item) => (item.name ? `${item.name} <${item.address}>` : item.address)).join(', ');
 }
 
-export async function searchMail({ account, from, subject, text, since, unseen, limit = 10, ...options }) {
-  const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 10));
+function isoDate(value) {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function integer(value, name, max) {
+  if (!/^[1-9]\d*$/.test(String(value)) || Number(value) > max) {
+    throw new RangeError(`${name} must be an integer from 1 to ${max}`);
+  }
+  return Number(value);
+}
+
+export async function searchMail({ account, from, subject, text, since, query, unseen, limit = 10 }) {
+  const count = integer(limit, 'limit', 100);
   const criteria = {};
   if (from) criteria.from = from;
   if (subject) criteria.subject = subject;
   if (text) criteria.text = text;
+  if (query) criteria.gmraw = query;
   if (since) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new Error('since must be YYYY-MM-DD');
-    criteria.since = new Date(`${since}T00:00:00Z`);
+    const date = new Date(`${since}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || isoDate(date)?.slice(0, 10) !== since) {
+      throw new RangeError('since must be a valid YYYY-MM-DD date');
+    }
+    criteria.since = date;
   }
   if (unseen) criteria.seen = false;
 
-  return await withClient(account, async (client) => {
-    const lock = await client.getMailboxLock('INBOX');
-    try {
-      const uids = (await client.search(criteria, { uid: true })) || [];
-      const newest = [...uids].map(Number).sort((a, b) => b - a).slice(0, safeLimit);
-      if (!newest.length) return [];
-      const results = [];
-      for await (const msg of client.fetch(newest, { envelope: true }, { uid: true })) {
-        results.push({
-          uid: msg.uid,
-          from: formatAddress(msg.envelope?.from),
-          subject: msg.envelope?.subject || '',
-          date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString() : null,
-        });
-      }
-      return results.sort((a, b) => b.uid - a.uid);
-    } finally {
-      lock.release();
+  return withInbox(account, async (client) => {
+    const uids = await client.search(criteria, { uid: true });
+    // ImapFlow returns false on a failed SEARCH. Only [] means no matches.
+    if (!Array.isArray(uids)) throw new Error('IMAP search failed');
+    const newest = uids.sort((a, b) => b - a).slice(0, count);
+    if (!newest.length) return [];
+    const results = [];
+    for await (const msg of client.fetch(newest, { envelope: true }, { uid: true })) {
+      results.push({
+        uid: msg.uid,
+        from: formatAddress(msg.envelope?.from),
+        subject: msg.envelope?.subject || '',
+        date: isoDate(msg.envelope?.date),
+      });
     }
-  }, options);
+    return results.sort((a, b) => b.uid - a.uid);
+  });
 }
 
-export async function readMessage({ account, uid, maxChars = 50000, ...options }) {
-  const numericUid = Number.parseInt(uid, 10);
-  if (!Number.isInteger(numericUid) || numericUid < 1) throw new Error('uid must be a positive integer');
-  const cap = Math.max(1, Number.parseInt(maxChars, 10) || 50000);
-
-  return await withClient(account, async (client) => {
-    const lock = await client.getMailboxLock('INBOX');
-    try {
-      const msg = await client.fetchOne(String(numericUid), { source: true }, { uid: true });
-      if (!msg || !msg.source) throw new Error(`Message UID ${numericUid} not found`);
-      const parsed = await simpleParser(msg.source);
-      let body = parsed.text || (parsed.html ? String(parsed.html).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '');
-      const truncated = body.length > cap;
-      if (truncated) body = body.slice(0, cap);
-      return {
-        uid: numericUid,
-        subject: parsed.subject || '',
-        from: parsed.from?.text || '',
-        to: Array.isArray(parsed.to) ? parsed.to.map((t) => t.text).join(', ') : (parsed.to?.text || ''),
-        date: parsed.date ? new Date(parsed.date).toISOString() : null,
-        text: body,
-        truncated,
-      };
-    } finally {
-      lock.release();
-    }
-  }, options);
+export async function readMessage({ account, uid, maxChars = 50000 }) {
+  const numericUid = integer(uid, 'uid', 4294967295);
+  const cap = integer(maxChars, 'max-chars', 50000);
+  const msg = await withInbox(account, (client) =>
+    client.fetchOne(String(numericUid), { source: true }, { uid: true })
+  );
+  if (!msg?.source) throw new Error(`Message UID ${numericUid} not found`);
+  const { simpleParser } = await import('mailparser');
+  const parsed = await simpleParser(msg.source, { skipTextToHtml: true });
+  const body = parsed.text || '';
+  // Preserve whole Unicode characters at the requested boundary.
+  let end = 0;
+  let count = 0;
+  for (const char of body) {
+    if (count++ >= cap) break;
+    end += char.length;
+  }
+  return {
+    uid: numericUid,
+    subject: parsed.subject || '',
+    from: parsed.from?.text || '',
+    to: Array.isArray(parsed.to) ? parsed.to.map((t) => t.text).join(', ') : (parsed.to?.text || ''),
+    date: isoDate(parsed.date),
+    text: body.slice(0, end),
+    truncated: body.length > end,
+  };
 }

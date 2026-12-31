@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import { login } from './oauth.js';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { listTokens } from './token.js';
-import { searchMail, readMessage } from './imap.js';
-import { sendMail } from './smtp.js';
 
 const HELP = `gmail-imap-mint - OAuth2 IMAP/SMTP bridge for Gmail (clean JSON output)
 
@@ -25,7 +24,8 @@ login options:
   --no-open                       Do not open browser automatically; print URL only
 
 search options:
-  --account <email>               Stored Gmail account (required)
+  --account <email>               Defaults to GMAIL_IMAP_MINT_ACCOUNT or the only account
+  --query <text>                  Gmail search syntax within INBOX
   --from <text>                   Match sender
   --subject <text>                Match subject
   --text <text>                   Match message text
@@ -34,8 +34,9 @@ search options:
   --limit <N>                     Max results 1-100 (default 10)
 
 read options:
-  --account <email>               Stored Gmail account (required)
+  --account <email>               Defaults to GMAIL_IMAP_MINT_ACCOUNT or the only account
   --uid <number>                  IMAP UID from search (required)
+  --max-chars <N>                 Text limit 1-50000 (default 50000)
 
 send options:
   --account <email>               Stored Gmail account (required)
@@ -47,29 +48,22 @@ send options:
   --dry-run                       Validate and print summary without network or sending
 `;
 
-function parseArgs(argv) {
-  const positional = [];
-  const opts = {};
-  const boolFlags = new Set(['unseen', 'no-open', 'dry-run', 'help']);
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '-h') { opts.help = true; continue; }
-    if (arg.startsWith('--')) {
-      const key = arg.slice(2);
-      if (boolFlags.has(key)) opts[key] = true;
-      else {
-        if (i + 1 >= argv.length) throw new Error(`Missing value for --${key}`);
-        opts[key] = argv[++i];
-      }
-    } else positional.push(arg);
-  }
-  return { command: positional[0], opts };
-}
+const string = { type: 'string' };
+const flag = { type: 'boolean' };
+const options = {
+  login: { email: string, 'credentials-file': string, 'client-id': string, 'client-secret': string, 'no-open': flag },
+  accounts: {},
+  search: { account: string, from: string, subject: string, text: string, since: string, query: string, unseen: flag, limit: string },
+  read: { account: string, uid: string, 'max-chars': string },
+  send: { account: string, to: string, subject: string, body: string, 'body-file': string, 'reply-to': string, 'dry-run': flag },
+};
 
 function readCredentialsFile(file) {
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const block = raw.installed || raw.web || raw;
-  if (!block.client_id) throw new Error(`No client_id found in credentials file: ${file}`);
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch { throw new Error('Cannot read the OAuth credentials JSON file.'); }
+  const block = raw?.installed || raw?.web || raw;
+  if (!block?.client_id) throw new Error('No client_id found in credentials file.');
   return { clientId: block.client_id, clientSecret: block.client_secret };
 }
 
@@ -85,12 +79,31 @@ export function sanitizeMessage(message) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const { command, opts } = parseArgs(argv);
-  if (opts.help || !command || command === 'help' || command === '--help') {
+  const [command, ...args] = argv;
+  if (!command || command === 'help' || argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(HELP);
     return;
   }
 
+  if (!Object.hasOwn(options, command)) throw new Error('Unknown command. See --help.');
+  let parsed;
+  try {
+    parsed = parseArgs({ args, options: options[command], tokens: true });
+  } catch {
+    throw new Error('Invalid option or missing value. See --help.');
+  }
+  const opts = parsed.values;
+  if (parsed.tokens.length !== Object.keys(opts).length) throw new Error('Provide each option only once.');
+  for (const [key, value] of Object.entries(opts)) {
+    if (typeof value === 'string' && key !== 'body' && !value.trim()) throw new Error(`Missing value for --${key}`);
+  }
+
+  const result = await run(command, opts);
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+async function run(command, opts) {
+  if (command === 'accounts') return listTokens();
   if (command === 'login') {
     const expectedEmail = requireOpt(opts, 'email');
     let clientId = opts['client-id'] || process.env.GOOGLE_CLIENT_ID;
@@ -101,35 +114,28 @@ export async function main(argv = process.argv.slice(2)) {
       clientSecret = creds.clientSecret || clientSecret;
     }
     if (!clientId) throw new Error('Provide --credentials-file or --client-id (or GOOGLE_CLIENT_ID)');
-    const result = await login({
+    const { login } = await import('./oauth.js');
+    return login({
       clientId,
       clientSecret,
       expectedEmail,
       openBrowser: !opts['no-open'],
     });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (command === 'accounts') {
-    process.stdout.write(`${JSON.stringify(listTokens(), null, 2)}\n`);
-  } else if (command === 'search') {
-    const result = await searchMail({
-      account: requireOpt(opts, 'account'),
-      from: opts.from,
-      subject: opts.subject,
-      text: opts.text,
-      since: opts.since,
-      unseen: opts.unseen,
-      limit: opts.limit ? Number.parseInt(opts.limit, 10) : 10,
-    });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (command === 'read') {
-    const result = await readMessage({
-      account: requireOpt(opts, 'account'),
+  }
+  if (command === 'search' || command === 'read') {
+    const { searchMail, readMessage } = await import('./imap.js');
+    if (command === 'search') return searchMail(opts);
+    return readMessage({
+      account: opts.account,
       uid: requireOpt(opts, 'uid'),
+      maxChars: opts['max-chars'],
     });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (command === 'send') {
+  }
+  if (command === 'send') {
+    const { sendMail } = await import('./smtp.js');
+    if (opts['body-file'] && opts.body !== undefined) throw new Error('Choose --body or --body-file.');
     const text = opts['body-file'] ? fs.readFileSync(opts['body-file'], 'utf8') : (opts.body ?? '');
-    const result = await sendMail({
+    return sendMail({
       account: requireOpt(opts, 'account'),
       to: requireOpt(opts, 'to'),
       subject: requireOpt(opts, 'subject'),
@@ -137,13 +143,11 @@ export async function main(argv = process.argv.slice(2)) {
       replyTo: opts['reply-to'],
       dryRun: Boolean(opts['dry-run']),
     });
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else {
-    throw new Error(`Unknown command: ${command}. Run with --help for usage.`);
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Resolve npm's bin symlink and URL-escaped characters in installation paths.
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((err) => {
     process.stderr.write(`Error: ${sanitizeMessage(err?.message || err)}\n`);
     process.exitCode = 1;
