@@ -129,6 +129,14 @@ test('login handles an unavailable loopback port without storing credentials', a
   assert.deepEqual(listTokens(), []);
 });
 
+test('a failed authorization prompt closes the callback without leaking the URL', async (t) => {
+  tempHome(t);
+  await assert.rejects(login({ ...options, onUrl(url) { throw new Error(url); } }), {
+    message: 'Cannot start browser authorization. Check the OAuth configuration or try --no-open.',
+  });
+  assert.deepEqual(listTokens(), []);
+});
+
 test('login timeout closes a listener that never receives a callback', async (t) => {
   tempHome(t);
   const close = t.mock.method(http.Server.prototype, 'close');

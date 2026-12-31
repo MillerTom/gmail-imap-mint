@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { text } from 'node:stream/consumers';
 import { tempHome, storeAccount, email } from '../test-support/helpers.js';
 
 function cli(t) {
@@ -57,7 +60,45 @@ test('malformed credentials do not leak JSON fragments or paths in errors', (t) 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /credentials/);
   assert.doesNotMatch(result.stderr, /sensitive-path|private-value|client_secret/);
+  fs.writeFileSync(file, JSON.stringify({ installed: { client_secret: 'private-value' } }));
+  const missing = run(['login', '--email', email, '--credentials-file', file]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /No client_id/);
+  assert.doesNotMatch(missing.stderr, /sensitive-path|private-value/);
 });
+
+for (const format of ['installed', 'web', 'flat']) {
+  test(`login --no-open accepts ${format} credentials and stores nothing on denied consent`, async (t) => {
+    const home = tempHome(t);
+    const file = path.join(home, 'client.json');
+    const client = { client_id: 'test-client', client_secret: 'private-secret' };
+    fs.writeFileSync(file, JSON.stringify(format === 'flat' ? client : { [format]: client }));
+    const child = spawn(process.execPath, [
+      'src/cli.js', 'login', '--email', email, '--credentials-file', file, '--no-open',
+    ], { timeout: 15000, env: { ...process.env, GOOGLE_CLIENT_ID: 'fallback-client' } });
+    const done = once(child, 'close');
+    const output = text(child.stdout);
+    const diagnostics = [];
+    for await (const line of createInterface({ input: child.stderr })) {
+      diagnostics.push(line);
+      if (!line.startsWith('https://')) continue;
+      const auth = new URL(line);
+      assert.equal(auth.origin, 'https://accounts.google.com');
+      assert.equal(auth.searchParams.get('client_id'), client.client_id);
+      const callback = new URL(auth.searchParams.get('redirect_uri'));
+      assert.equal(callback.hostname, '127.0.0.1');
+      callback.search = new URLSearchParams({ error: 'access_denied', state: auth.searchParams.get('state') });
+      const res = await fetch(callback, { redirect: 'error' });
+      assert.equal(res.status, 400);
+      await res.text();
+    }
+    assert.equal((await done)[0], 1);
+    assert.equal(await output, '');
+    assert.match(diagnostics.join('\n'), /access_denied/);
+    assert.doesNotMatch(diagnostics.join('\n'), /private-secret/);
+    assert.equal(fs.existsSync(path.join(home, 'accounts')), false);
+  });
+}
 
 test('dry-run reads the body file without leaking its content or requiring a login', (t) => {
   const run = cli(t);

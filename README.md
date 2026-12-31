@@ -17,7 +17,13 @@ gmail-imap-mint read --uid 42 --max-chars 2000
 
 ## Install
 
-Use Node.js 20 or newer. A supported [LTS release](https://nodejs.org/en/about/previous-releases) is recommended.
+Use Node.js 20 or newer. A supported [LTS release](https://nodejs.org/en/about/previous-releases) is recommended. To try the CLI without installing it globally, run
+
+```sh
+npx --yes github:MillerTom/gmail-imap-mint accounts
+```
+
+This lists local sign-ins and returns `[]` on a fresh machine. For repeatable automation, append `#` and a reviewed commit SHA to the GitHub package name. For regular use, install the executable once.
 
 ```sh
 npm install --global github:MillerTom/gmail-imap-mint
