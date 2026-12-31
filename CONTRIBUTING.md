@@ -7,7 +7,7 @@ npm ci --engine-strict --ignore-scripts
 npm test
 ```
 
-Use Node 20 or newer. Node 24 is used for coverage and packaging.
+Use Node 22 or newer. Node 24 is used for coverage and packaging.
 
 ## Tests
 
@@ -21,11 +21,13 @@ For larger changes, coordinate in a [GitHub issue](https://github.com/MillerTom/
 
 ## CI and releases
 
-**Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. GitHub may require approval before running workflows from forks.
+**Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. Maintainers must approve workflow runs from outside contributors' forks. Review the diff before approving a run, including any changes to workflows and tests. A passing PR can merge without a second confirmation.
 
-[CI](.github/workflows/ci.yml) runs Node 20, 22, 24 and 26 on Linux and Node 24 on macOS and Windows. A separate job packs the project with npm and installs the actual archive in a temporary path before testing its executable. No Gmail sign-in is required.
+[CI](.github/workflows/ci.yml) runs supported Node LTS lines 22, 24 and 26 on Linux and Node 24 on macOS and Windows. It checks npm signatures, audits production dependencies, reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
 
-The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It checks the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires the seven GitHub Actions checks and an up-to-date branch. Update a branch that falls behind `main` and resolve conflicts before merging. Keep the required check names in sync with any changes to the CI matrix.
+The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It matches the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires an up-to-date branch. Resolve conflicts and update stale branches. Keep required check names in sync with the CI matrix.
+
+GitHub suppresses the push event for merges performed with `GITHUB_TOKEN`. After a successful bot merge, a separate job dispatches CI on `main`. The merge workflow ignores these runs. Maintainers can also run CI on `main` from the Actions tab to build and verify a candidate without creating a release.
 
 To prepare a release, update `package.json` and `package-lock.json` together, for example with `npm version minor --no-git-tag-version`. Review the changes before marking the PR ready and verify CI. Inspect `npm pack --dry-run` before publishing.
 
@@ -37,4 +39,19 @@ git tag -a "$tag" -m "$tag"
 git push origin "refs/tags/$tag"
 ```
 
-The tag must match `vMAJOR.MINOR.PATCH`, the package version and a commit on `main`. After all tests pass, the release job downloads the tested archive, verifies its SHA-256 checksum and publishes both files to GitHub Releases. The workflow does not publish to the npm registry.
+The tag must match `vMAJOR.MINOR.PATCH`, the package version and a commit on `main`. Only a tag push publishes to GitHub Releases. The job downloads the same immutable artifact that passed verification and checks the archive and inventory again. Publishing to npm is outside this workflow.
+
+## Verify a build
+
+CI on `main` and version tags produces GitHub build provenance and an SPDX inventory of the runtime dependencies in `package-lock.json`. Consumers can resolve different versions when installing from the registry. Only the signing job can request an identity token. It checks the signature, source commit, source ref and workflow before a release can proceed.
+
+With the downloaded files in an empty directory, run the following commands. On macOS, use `shasum -a 256 -c SHA256SUMS` for the first step.
+
+```sh
+sha256sum --check SHA256SUMS
+repo=MillerTom/gmail-imap-mint
+gh attestation verify ./*.tgz --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml"
+gh attestation verify ./*.tgz --repo "$repo" --predicate-type https://spdx.dev/Document/v2.3
+```
+
+For a release, add `--source-ref refs/tags/vMAJOR.MINOR.PATCH` with the expected version and `--source-digest` with the full commit SHA to each verification command.

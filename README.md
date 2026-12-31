@@ -17,7 +17,7 @@ gmail-imap-mint read --uid 42 --max-chars 2000
 
 ## Install
 
-Use Node.js 20 or newer. A supported [LTS release](https://nodejs.org/en/about/previous-releases) is recommended. To try the CLI without installing it globally, run
+Use Node.js 22 or newer. A supported [LTS release](https://nodejs.org/en/about/previous-releases) is recommended. To try the CLI without installing it globally, run
 
 ```sh
 npx --yes github:MillerTom/gmail-imap-mint accounts
@@ -87,7 +87,7 @@ Remove `--dry-run` only when ready to send. Use comma-separated recipients, `--r
 
 ## Verification
 
-`npm test` uses temporary accounts, a real loopback callback and mocked calls to Google. CI runs these tests without Gmail credentials.
+`npm test` uses temporary accounts, a real loopback callback and mocked calls to Google. CI runs these tests without Gmail credentials. See [how to verify a package](CONTRIBUTING.md#verify-a-build) using GitHub build provenance, checksums and the SPDX dependency inventory.
 
 `npm run test:live` checks all locally signed-in accounts against Gmail. It searches INBOX, reads one sample per nonempty inbox and compares the seen flag before and after. [Nodemailer’s `verify()`](https://nodemailer.com/smtp#verifying-the-configuration) checks SMTP authentication without sending a message. Run this only on a trusted machine.
 

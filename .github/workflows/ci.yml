@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22, 24, 26]
+        node: [22, 24, 26]
         os: [ubuntu-latest]
         include:
           - node: 24
@@ -39,16 +39,57 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm ci --engine-strict --ignore-scripts --no-audit --no-fund
-      - name: Audit production dependencies
+      - name: Audit production dependencies and verify npm signatures
         if: matrix.node == 24 && matrix.os == 'ubuntu-latest'
-        run: npm audit --omit=dev --audit-level=high
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm audit signatures
       - name: Offline tests and local OAuth callback
         run: npm ${{ matrix.node == 24 && matrix.os == 'ubuntu-latest' && 'run test:coverage' || 'test' }}
+
+  dependencies:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
 
   package:
     name: Install and exercise the tarball
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.archive.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,39 +108,88 @@ jobs:
         run: |
           mkdir dist
           npm pack --ignore-scripts --pack-destination dist
+          npm sbom --sbom-format spdx --package-lock-only --omit=dev > dist/gmail-imap-mint.spdx.json
           prefix="$RUNNER_TEMP/package test"
-          npm install --global --prefix "$prefix" --ignore-scripts --no-audit --no-fund ./dist/*.tgz
+          npm install --global --prefix "$prefix" --engine-strict --ignore-scripts --no-audit --no-fund ./dist/*.tgz
           export GMAIL_IMAP_MINT_HOME="$RUNNER_TEMP/empty"
           cli="$prefix/bin/gmail-imap-mint"
           "$cli" --help | grep 'Usage:'
           "$cli" accounts | jq -e '. == []'
           "$cli" send --account alice@example.com --to bob@example.com --subject Test --dry-run | jq -e '.dryRun == true'
           cd dist
-          sha256sum ./*.tgz > SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          sha256sum ./*.tgz ./*.spdx.json > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: archive
         with:
           name: gmail-imap-mint
           path: dist/
           if-no-files-found: error
           retention-days: 7
 
+  attest:
+    name: Sign and verify the tested package
+    needs: [test, codeql, package]
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'push' && github.ref_type == 'tag')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: dist
+          merge-multiple: true
+      - name: Check package and dependency inventory
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS
+      - name: Attest build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Attest the locked runtime dependencies
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.tgz
+          sbom-path: dist/gmail-imap-mint.spdx.json
+      - name: Verify the signing workflow, source commit and ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM: ${{ steps.sbom.outputs.bundle-path }}
+        shell: bash
+        run: |
+          policy=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
+                  --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners)
+          for file in dist/*; do
+            gh attestation verify "$file" --bundle "$PROVENANCE" "${policy[@]}"
+          done
+          gh attestation verify dist/*.tgz --bundle "$SBOM" --predicate-type https://spdx.dev/Document/v2.3 "${policy[@]}"
+
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [test, package]
+    needs: [package, attest]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: gmail-imap-mint
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
           path: dist
+          merge-multiple: true
       - name: Check the tested package and publish it to GitHub Releases
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "gmail-imap-mint-${GITHUB_REF_NAME#v}.tgz" SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" "gmail-imap-mint-${GITHUB_REF_NAME#v}.tgz" gmail-imap-mint.spdx.json SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
