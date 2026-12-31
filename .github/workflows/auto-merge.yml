@@ -1,0 +1,46 @@
+name: Auto-merge
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      # gh pr checks reads the workflow run associated with each check suite.
+      actions: read
+      checks: read
+      statuses: read
+    steps:
+      # Keep write access isolated from PR code, caches and artifacts.
+      - name: Squash the tested revision into main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          # workflow_run.pull_requests can be empty for forks.
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$HEAD_REF" \
+            --state open --json number,isDraft,headRepository,headRefOid |
+            jq -r '.[] | select(.isDraft == false and .headRepository.nameWithOwner == env.HEAD_REPO and .headRefOid == env.HEAD_SHA) | .number')
+          if [[ -z "$pr" ]]; then
+            echo "No open, ready PR matches this revision."
+            exit 0
+          fi
+
+          gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required --json bucket |
+            jq -e 'length > 0 and all(.[]; .bucket == "pass")'
+          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --squash --auto --match-head-commit "$HEAD_SHA"
