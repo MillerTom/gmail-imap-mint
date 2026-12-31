@@ -119,7 +119,9 @@ export function tokenFields(tokens, previous = {}) {
   if (typeof refreshToken !== 'string' || !refreshToken) {
     throw new Error('Missing or invalid refresh token. Revoke prior access or retry login.');
   }
-  if (typeof scope !== 'string' || !scope.split(/\s+/).includes(MAIL_SCOPE)) {
+  // OAuth scope values are case-sensitive tokens separated by ASCII spaces.
+  const granted = new Set(typeof scope === 'string' ? scope.split(' ') : []);
+  if (!granted.has(MAIL_SCOPE)) {
     throw new Error('Google did not grant Gmail IMAP access. Run login again and review the requested permissions.');
   }
   return { accessToken, expiryDate, refreshToken, scope };

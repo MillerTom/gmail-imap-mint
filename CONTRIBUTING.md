@@ -51,7 +51,7 @@ With the downloaded files in an empty directory, run the following commands. On 
 sha256sum --check SHA256SUMS
 repo=MillerTom/gmail-imap-mint
 gh attestation verify ./*.tgz --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml"
-gh attestation verify ./*.tgz --repo "$repo" --predicate-type https://spdx.dev/Document
+gh attestation verify ./*.tgz --repo "$repo" --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 For a release, add `--source-ref refs/tags/vMAJOR.MINOR.PATCH` with the expected version and `--source-digest` with the full commit SHA to each verification command.
