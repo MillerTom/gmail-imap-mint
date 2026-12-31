@@ -1,0 +1,40 @@
+{
+  "name": "gmail-imap-mint",
+  "version": "0.1.0",
+  "description": "OAuth2-to-IMAP/SMTP bridge for Gmail that mints local tokens and gives agents and screen-reader users clean JSON mail access",
+  "type": "module",
+  "license": "MIT",
+  "author": "MillerTom",
+  "bin": {
+    "gmail-imap-mint": "./src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MillerTom/gmail-imap-mint.git"
+  },
+  "homepage": "https://github.com/MillerTom/gmail-imap-mint#readme",
+  "bugs": {
+    "url": "https://github.com/MillerTom/gmail-imap-mint/issues"
+  },
+  "keywords": [
+    "gmail",
+    "imap",
+    "smtp",
+    "oauth2",
+    "xoauth2",
+    "mailparser",
+    "accessibility",
+    "agents"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "imapflow": "^1.0.177",
+    "nodemailer": "^6.9.16",
+    "mailparser": "^3.7.2"
+  }
+}
