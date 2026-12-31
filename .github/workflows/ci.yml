@@ -7,6 +7,11 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Include the Apple Silicon release test
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,13 +28,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
-        os: [ubuntu-latest]
+        node: [24]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, windows-latest, macos-latest]
+        apple_silicon:
+          - ${{ github.ref_type == 'tag' || inputs.apple_silicon == true }}
+        exclude:
+          - os: macos-latest
+            apple_silicon: false
         include:
-          - node: 24
-            os: macos-latest
-          - node: 24
-            os: windows-latest
+          - node: 22
+            os: ubuntu-latest
+          - node: 26
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
