@@ -118,6 +118,7 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: Install and run the packed CLI
+        shell: bash
         run: |
           mkdir dist
           npm pack --ignore-scripts --pack-destination dist
@@ -129,6 +130,10 @@ jobs:
           "$cli" --help | grep 'Usage:'
           "$cli" accounts | jq -e '. == []'
           "$cli" send --account alice@example.com --to bob@example.com --subject Test --dry-run | jq -e '.dryRun == true'
+          # Exercise the installed files and the dependencies a new user gets.
+          installed="$(npm root --global --prefix "$prefix")/gmail-imap-mint"
+          cp -R test test-support "$installed/"
+          (cd "$installed" && node --test)
           cd dist
           sha256sum ./*.tgz ./*.spdx.json > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -190,6 +195,9 @@ jobs:
     needs: [package, attest]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment:
+      name: github-releases
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
     permissions:
       contents: write
     steps:
