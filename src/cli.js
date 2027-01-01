@@ -13,9 +13,9 @@ Commands:
   login     Authorize a Gmail account and store tokens locally
   accounts  List locally stored account emails and token expiry timestamps
   token     Print a fresh OAuth access token for one account (for XOAUTH2 clients)
-  search    Search inbox messages and print a JSON array
-  read      Read one message as plain text and print a JSON object
-  send      Send mail via SMTP and print a JSON result
+  search    (deprecated: use himalaya for IMAP/SMTP) Search inbox messages and print a JSON array
+  read      (deprecated: use himalaya for IMAP/SMTP) Read one message as plain text and print a JSON object
+  send      (deprecated: use himalaya for IMAP/SMTP) Send mail via SMTP and print a JSON result
 
 login options:
   --email <email>                 Expected Google account email (required)
@@ -83,6 +83,12 @@ export function sanitizeMessage(message) {
     .replace(/((?:access|refresh)_token|client_secret)(["'\s:=]+)[^\s,"'}]+/gi, '$1$2[redacted]');
 }
 
+const deprecationWarnings = {
+  search: 'WARNING: built-in search command is deprecated; use himalaya envelope search for IMAP. Token commands (login/accounts/token) remain supported.',
+  read: 'WARNING: built-in read command is deprecated; use himalaya message read for IMAP. Token commands (login/accounts/token) remain supported.',
+  send: 'WARNING: built-in send command is deprecated; use himalaya message send or msmtp for SMTP. Token commands (login/accounts/token) remain supported.',
+};
+
 export async function main(argv = process.argv.slice(2)) {
   const [command, ...args] = argv;
   if (!command || command === 'help' || argv.includes('--help') || argv.includes('-h')) {
@@ -103,6 +109,9 @@ export async function main(argv = process.argv.slice(2)) {
     if (typeof value === 'string' && key !== 'body' && !value.trim()) throw new Error(`Missing value for --${key}`);
   }
 
+  if (Object.hasOwn(deprecationWarnings, command)) {
+    process.stderr.write(`${deprecationWarnings[command]}\n`);
+  }
   const result = await run(command, opts);
   if (command === 'token') process.stdout.write(`${result}\n`);
   else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

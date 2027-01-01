@@ -29,6 +29,10 @@ test('help works through the npm bin symlink and paths with spaces', (t) => {
   assert.match(help.stdout, /Usage:/);
   assert.match(help.stdout, /--dry-run/);
   assert.match(help.stdout, /--query/);
+  for (const cmd of ['search', 'read', 'send']) {
+    assert.match(help.stdout, new RegExp(`^  ${cmd}\\s+\\(deprecated: use himalaya for IMAP/SMTP\\)`, 'm'));
+  }
+  assert.ok(help.stdout.indexOf('  token ') < help.stdout.indexOf('  search '));
   assert.ok(!help.stdout.includes('\x1b'), 'Help must be free of terminal escape sequences');
   if (process.platform !== 'win32') {
     const link = path.join(process.env.GMAIL_IMAP_MINT_HOME, 'mint link');
@@ -81,6 +85,7 @@ for (const format of ['installed', 'web', 'flat']) {
     const diagnostics = [];
     for await (const line of createInterface({ input: child.stderr })) {
       diagnostics.push(line);
+      assert.doesNotMatch(line, /deprecated/i);
       if (!line.startsWith('https://')) continue;
       const auth = new URL(line);
       assert.equal(auth.origin, 'https://accounts.google.com');
@@ -108,9 +113,47 @@ test('dry-run reads the body file without leaking its content or requiring a log
   assert.match(run(args, { GMAIL_IMAP_MINT_ACCOUNT: email }).stderr, /required option --account/);
   const result = run([...args, '--account', email, '--body-file', file]);
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, `${WARNINGS.send}\n`);
   assert.deepEqual(JSON.parse(result.stdout), {
     dryRun: true, from: email, to: ['bob@example.com'], subject: 'test', bodyChars: 5,
   });
+});
+
+const WARNINGS = {
+  search: 'WARNING: built-in search command is deprecated; use himalaya envelope search for IMAP. Token commands (login/accounts/token) remain supported.',
+  read: 'WARNING: built-in read command is deprecated; use himalaya message read for IMAP. Token commands (login/accounts/token) remain supported.',
+  send: 'WARNING: built-in send command is deprecated; use himalaya message send or msmtp for SMTP. Token commands (login/accounts/token) remain supported.',
+};
+
+test('search, read and send warn once on stderr while preserving stdout and exit codes', (t) => {
+  const run = cli(t);
+  storeAccount({ email: 'second@example.com' });
+  for (const [cmd, args] of [['search', []], ['read', ['--uid', '1']]]) {
+    const result = run([cmd, ...args]);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    const lines = result.stderr.split('\n').filter(Boolean);
+    assert.equal(lines[0], WARNINGS[cmd]);
+    assert.equal(lines.filter((l) => l.startsWith('WARNING:')).length, 1);
+    assert.match(lines[1], /^Error: /);
+  }
+  const sent = run(['send', '--account', email, '--to', 'bob@example.com', '--subject', 'Hi', '--body', 'yo', '--dry-run']);
+  assert.equal(sent.status, 0);
+  assert.equal(sent.stderr, `${WARNINGS.send}\n`);
+  assert.equal(JSON.parse(sent.stdout).dryRun, true);
+});
+
+test('accounts and token emit no deprecation warning and keep stderr clean', (t) => {
+  const run = cli(t);
+  storeAccount({ accessToken: 'ya29.fake-access-token' });
+  const accounts = run(['accounts']);
+  assert.equal(accounts.status, 0);
+  assert.equal(accounts.stderr, '');
+  assert.equal(JSON.parse(accounts.stdout)[0].email, email);
+  const token = run(['token', '--account', email]);
+  assert.equal(token.status, 0);
+  assert.equal(token.stderr, '');
+  assert.equal(token.stdout, 'ya29.fake-access-token\n');
 });
 
 test('unknown commands, typos, duplicates and missing values fail on stderr', (t) => {
@@ -124,7 +167,9 @@ test('unknown commands, typos, duplicates and missing values fail on stderr', (t
     const result = run(args);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /^Error: /);
+    const lines = result.stderr.split('\n').filter(Boolean);
+    const body = lines[0]?.startsWith('WARNING: built-in ') ? lines.slice(1) : lines;
+    assert.equal(body[0]?.startsWith('Error: '), true);
     assert.doesNotMatch(result.stderr, /private-value/);
   }
 });

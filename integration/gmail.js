@@ -15,7 +15,11 @@ function run(email, command, ...args) {
     encoding: 'utf8', timeout: 45000,
   });
   assert.equal(result.status, 0, `${command} failed`);
-  assert.ok(!result.stderr, `${command} wrote unexpected diagnostics`);
+  if (command === 'search' || command === 'read') {
+    assert.match(result.stderr, /^WARNING: built-in .+ deprecated[^\n]*\n$/);
+  } else {
+    assert.ok(!result.stderr, `${command} wrote unexpected diagnostics`);
+  }
   try { return JSON.parse(result.stdout); }
   catch { assert.fail(`${command} did not return JSON`); }
 }
