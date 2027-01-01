@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { listTokens } from './token.js';
+import { getAccessToken, listTokens } from './token.js';
 
 const HELP = `gmail-imap-mint - OAuth2 IMAP/SMTP bridge for Gmail (clean JSON output)
 
@@ -12,6 +12,7 @@ Usage:
 Commands:
   login     Authorize a Gmail account and store tokens locally
   accounts  List locally stored account emails and token expiry timestamps
+  token     Print a fresh OAuth access token for one account (for XOAUTH2 clients)
   search    Search inbox messages and print a JSON array
   read      Read one message as plain text and print a JSON object
   send      Send mail via SMTP and print a JSON result
@@ -22,6 +23,9 @@ login options:
   --client-id <id>                OAuth client ID (or env GOOGLE_CLIENT_ID)
   --client-secret <secret>        OAuth client secret (or env GOOGLE_CLIENT_SECRET; prefer --credentials-file)
   --no-open                       Do not open browser automatically; print URL only
+
+token options:
+  --account <email>               Stored Gmail account (required)
 
 search options:
   --account <email>               Defaults to GMAIL_IMAP_MINT_ACCOUNT or the only account
@@ -53,6 +57,7 @@ const flag = { type: 'boolean' };
 const options = {
   login: { email: string, 'credentials-file': string, 'client-id': string, 'client-secret': string, 'no-open': flag },
   accounts: {},
+  token: { account: string },
   search: { account: string, from: string, subject: string, text: string, since: string, query: string, unseen: flag, limit: string },
   read: { account: string, uid: string, 'max-chars': string },
   send: { account: string, to: string, subject: string, body: string, 'body-file': string, 'reply-to': string, 'dry-run': flag },
@@ -99,11 +104,13 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   const result = await run(command, opts);
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  if (command === 'token') process.stdout.write(`${result}\n`);
+  else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
 async function run(command, opts) {
   if (command === 'accounts') return listTokens();
+  if (command === 'token') return getAccessToken(requireOpt(opts, 'account'));
   if (command === 'login') {
     const expectedEmail = requireOpt(opts, 'email');
     let clientId = opts['client-id'] || process.env.GOOGLE_CLIENT_ID;
