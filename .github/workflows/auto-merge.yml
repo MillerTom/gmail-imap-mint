@@ -32,19 +32,21 @@ jobs:
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_REF: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_URL: ${{ github.event.workflow_run.html_url }}
         shell: bash
         run: |
-          # workflow_run.pull_requests can be empty for forks.
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$HEAD_REF" \
-            --state open --json number,isDraft,headRepository,headRefOid |
-            jq -r '.[] | select(.isDraft == false and .headRepository.nameWithOwner == env.HEAD_REPO and .headRefOid == env.HEAD_SHA) | .number')
+          # Forks can share a branch name and workflow_run.pull_requests can be empty.
+          pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f base=main -f state=open -f head="${HEAD_REPO%%/*}:$HEAD_REF" |
+            jq -r '.[] | select(.draft == false and .head.repo.full_name == env.HEAD_REPO and .head.sha == env.HEAD_SHA) | .number')
           if [[ -z "$pr" ]]; then
             echo "No open, ready PR matches this revision."
             exit 0
           fi
 
-          gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required --json bucket |
-            jq -e 'length > 0 and all(.[]; .bucket == "pass")'
+          # A draft and a ready PR can have different CI runs for the same SHA.
+          gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required --json state,link |
+            jq -e 'length > 0 and all(.[]; .state == "SUCCESS" and (.link | startswith(env.CI_URL + "/")))'
           gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --squash --auto --match-head-commit "$HEAD_SHA"
           gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state --jq '"state=" + .state' >> "$GITHUB_OUTPUT"
 

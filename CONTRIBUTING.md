@@ -31,7 +31,9 @@ Use GitHub-owned actions pinned to full commit SHAs. Dependabot proposes updates
 
 Version tags also require the full Node 24 suite on Apple Silicon. To rehearse that check before tagging, select **Include the Apple Silicon release test** when running CI from the Actions tab. If GitHub reports that a hosted runner never acquired a job, use **Re-run failed jobs** on that run.
 
-The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It matches the source repository, branch and commit, verifies the required checks and requests a squash merge of that commit. It never checks out the PR or reads its artifacts. The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires an up-to-date branch. Resolve conflicts and update stale branches. Keep required check names in sync with the CI matrix.
+The [merge workflow](.github/workflows/auto-merge.yml) runs from the default branch after successful PR CI. It matches the source repository, branch and commit, then requests a squash merge only if every required check succeeded in that CI run. This prevents an earlier draft run from qualifying a ready PR at the same commit. The workflow never checks out the PR or reads its artifacts.
+
+The [main ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/30975219) requires an up-to-date branch. Resolve conflicts and update stale branches with `gh pr update-branch <number>` when possible. Keep required checks in the CI workflow and their names in sync with the ruleset.
 
 GitHub suppresses the push event for merges performed with `GITHUB_TOKEN`. After a successful bot merge, a separate job dispatches CI on `main`. The merge workflow ignores these runs. Maintainers can also run CI on `main` from the Actions tab to build and verify a candidate without creating a release.
 
