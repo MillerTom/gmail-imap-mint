@@ -25,7 +25,9 @@ For larger changes, coordinate in a [GitHub issue](https://github.com/MillerTom/
 
 **Ready pull requests to `main` merge automatically after CI passes.** Keep work in draft while it needs review. Marking a draft ready, pushing a change or reopening the PR starts CI again. Maintainers must approve workflow runs from outside contributors' forks. Review the diff before approving a run, including any changes to workflows and tests. A passing PR can merge without a second confirmation.
 
-[CI](.github/workflows/ci.yml) runs Node 22, 24 and 26 on Linux x64, plus Node 24 on Linux ARM64, macOS 26 Intel and Windows x64. The Linux x64 job on Node 24 runs lint, coverage, npm signature verification and a dependency audit that includes development tools. GitHub reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions. A separate job installs the npm archive in a temporary path and exercises the executable. CI uses no Gmail credentials.
+[CI](.github/workflows/ci.yml) runs Node 22, 24 and 26 on Linux x64, plus Node 24 on Linux ARM64, macOS 26 Intel and Windows x64. The Linux x64 job on Node 24 runs lint, coverage, npm signature verification and a dependency audit that includes development tools. GitHub reviews dependency changes and runs CodeQL on JavaScript and GitHub Actions.
+
+The package job installs the actual npm archive into an empty prefix, checks the CLI's exit status and output, then runs the offline suite inside the installed package. This tests what ships with the dependency versions a fresh installation resolves. CI uses no Gmail credentials.
 
 Use GitHub-owned actions pinned to full commit SHAs. Dependabot proposes updates to those pins.
 
@@ -39,7 +41,7 @@ GitHub suppresses the push event for merges performed with `GITHUB_TOKEN`. After
 
 To prepare a release, update `package.json` and `package-lock.json` together, for example with `npm version minor --no-git-tag-version`. Review the changes before marking the PR ready and verify CI. Inspect `npm pack --dry-run` before publishing.
 
-From the intended commit on `main`, push only the stable version tag when you are ready for a public release.
+Verify the commit and package version before pushing. The [version tag ruleset](https://github.com/MillerTom/gmail-imap-mint/rules/31007670) prevents moving or deleting a version tag as soon as it is pushed, even if the build fails. From the intended commit on `main`, push the stable version tag when you are ready for a public release.
 
 ```sh
 tag="v$(node -p 'require("./package.json").version')"
@@ -47,7 +49,7 @@ git tag -a "$tag" -m "$tag"
 git push origin "refs/tags/$tag"
 ```
 
-The tag must match `vMAJOR.MINOR.PATCH`, the package version and a commit on `main`. Only a tag push publishes to GitHub Releases. The job downloads the same immutable artifact that passed verification and checks the archive and inventory again. Publishing to npm is outside this workflow.
+The tag must match `vMAJOR.MINOR.PATCH`, the package version and a commit on `main`. Only a tag push publishes to GitHub Releases. The [github-releases environment](https://github.com/MillerTom/gmail-imap-mint/deployments/activity_log?environments_filter=github-releases) allows only version tags and records each deployment. The job downloads the same immutable artifact that passed verification and checks the archive and inventory again. Publishing to npm is outside this workflow.
 
 GitHub locks the tag and attached files when the release is published. If a release needs a fix, publish a new version. Run `gh release verify "$tag"` to verify the release and `gh release verify-asset "$tag" <file>` to check a downloaded file against it.
 
