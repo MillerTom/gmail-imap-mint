@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { tempHome, storeAccount, email } from '../test-support/helpers.js';
 import { main, sanitizeMessage } from '../src/cli.js';
@@ -67,7 +68,7 @@ test('refresh error payloads never leak refresh tokens on stderr', (t) => {
   refresh_token: 'rt.fake-refresh-secret',
 }, { status: 400 });\n`);
   const result = spawnSync(process.execPath, [
-    '--import', preload, path.resolve('src/cli.js'), 'token', '--account', email,
+    '--import', pathToFileURL(preload).href, path.resolve('src/cli.js'), 'token', '--account', email,
   ], {
     encoding: 'utf8',
     env: { ...process.env, GMAIL_IMAP_MINT_HOME: home },
