@@ -77,6 +77,75 @@ gmail-imap-mint send --account alice@example.com --to sam@example.com \
 
 Remove `--dry-run` only when ready to send. Use comma-separated recipients, `--reply-to` and `--body-file` as needed. Check `accepted` and `rejected` in the delivery result. If delivery fails ambiguously, check Sent Mail before retrying.
 
+## Use standard IMAP/SMTP CLI clients (Himalaya, msmtp, curl)
+
+`gmail-imap-mint` also works well as an OAuth token minter alongside dedicated mail clients. In the Unix-philosophy split, `gmail-imap-mint token` handles Google login and OAuth2 access-token refresh while off-the-shelf tools such as [Himalaya](https://github.com/pimalaya/himalaya), `msmtp` and `curl` handle IMAP and SMTP. No browser webmail or web scraping is needed after the initial sign-in, and plain-text or JSON output works cleanly with screen readers and Braille displays.
+
+Print a valid access token (refreshing and saving it first when expired) with:
+
+```sh
+gmail-imap-mint token --account alice@example.com
+```
+
+Only the token and a trailing newline go to stdout; errors go to stderr without secrets.
+
+### Himalaya v3
+
+Caveat: nixpkgs' `himalaya` 1.2.0 package is compiled without the `oauth2` cargo feature and fails XOAUTH2 configuration with `missing oauth2 cargo feature`. Use an official upstream `himalaya` v3+ release binary from [GitHub releases](https://github.com/pimalaya/himalaya/releases) (v3.0.0 verified on macOS `x86_64-darwin`), then check `himalaya --version` and `himalaya account check`.
+
+Add this to `~/.config/himalaya/config.toml` and replace `<GMAIL_IMAP_MINT_CLI>` with the absolute path to your `gmail-imap-mint` executable (or `node /path/to/gmail-imap-mint/src/cli.js`):
+
+```toml
+[accounts.work]
+default = true
+
+imap.server = "imap.gmail.com"
+imap.sasl.xoauth2.username = "alice@example.com"
+imap.sasl.xoauth2.token.command = "<GMAIL_IMAP_MINT_CLI> token --account alice@example.com"
+
+smtp.server = "smtp.gmail.com"
+smtp.sasl.xoauth2.username = "alice@example.com"
+smtp.sasl.xoauth2.token.command = "<GMAIL_IMAP_MINT_CLI> token --account alice@example.com"
+
+mailbox.alias.inbox = "INBOX"
+mailbox.alias.sent = "[Gmail]/Sent Mail"
+mailbox.alias.drafts = "[Gmail]/Drafts"
+mailbox.alias.trash = "[Gmail]/Trash"
+```
+
+Google OAuth2 refresh requires `client_secret` for confidential clients; `token` uses the stored client credentials and refresh token securely without putting secrets on command arguments.
+
+Verified v3 commands (`-a work` selects the account):
+
+```sh
+# Verify IMAP and SMTP connectivity and authentication
+himalaya --json account check -a work
+
+# Search (pimdir syntax: from:, subject:, is:unread, date:, ...); id is the IMAP UID in INBOX
+himalaya --json envelope search -a work -s 10 from:mercury
+# Returns {envelopes: [{id, subject, from, date, flags}], nextPage, total, errors}
+
+# Read without marking seen (decoded plain text is in .text; --seen is required to mark read)
+himalaya --json message read -a work <ID>
+
+# Send a raw RFC-5322 message from stdin and save a copy to Sent Mail
+... | himalaya --json message send -a work --save "[Gmail]/Sent Mail"
+```
+
+### msmtp and curl
+
+For [`msmtp`](https://marlam.de/msmtp/), use OAuth2 bearer authentication and `passwordeval` (executed through the shell per the `msmtp` manual, keeping the token off the command line):
+
+```
+auth oauthbearer
+user alice@example.com
+passwordeval "<GMAIL_IMAP_MINT_CLI> token --account alice@example.com"
+```
+
+With `curl`, pass tokens via `--oauth2-bearer` to `imaps://imap.gmail.com/...` for reading or `smtps://smtp.gmail.com:465` for sending. Avoid placing tokens directly on shared command lines (`argv`) in multi-user environments, where other processes may read them with `ps`. Himalaya's `token.command` and `msmtp`'s `passwordeval` keep tokens off `argv` by fetching them at runtime.
+
+Token files are written with `0600` permissions inside a `0700` directory. Never print or log tokens. `token.command` keeps credentials out of process listings, and clean plain-text or JSON output suits screen readers and Braille displays.
+
 ## Privacy and troubleshooting
 
 - Login uses [Google’s Node.js auth library](https://github.com/googleapis/google-auth-library-nodejs) for PKCE S256, consent, token exchange and refresh. The CLI checks the random state on a local IPv4 loopback port and matches the verified Google email to `--email`. It requests `https://mail.google.com/ openid email`.
